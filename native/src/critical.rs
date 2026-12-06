@@ -180,27 +180,41 @@ mod tests {
     /// With no dwell in the policy, an emergency choice is kept for fifteen minutes against
     /// a better balance elsewhere, so readings that jitter do not move the work back and
     /// forth. An account in use that is used up is left at once, and a policy's own dwell
-    /// still decides.
+    /// still decides. Past the dwell, a change still needs a tenth more than is held.
     #[test]
     fn an_emergency_choice_is_kept_fifteen_minutes_unless_its_account_is_used_up() {
         set_core(false);
         let now = Dto::parse("2026-11-13T12:00:00.0000000+00:00").ok().unwrap();
-        let accounts = |held: i32| {
-            [("1", held), ("2", 20)]
+        let accounts = |held: f64, other: f64| {
+            [("1", held), ("2", other)]
                 .map(|(slot, left)| parse(&format!(r#"{{"slot":"{slot}","gross":null,"blocked":false,"reserve":false,"fresh":true,"scaled":false,"bindingRemaining":{left}}}"#), "").ok().unwrap())
         };
-        let chosen = |part: &str, held: i32, minutes: i64| {
+        let chosen = |part: &str, held: f64, other: f64, minutes: i64| {
             let state = parse(&format!(r#"{{"active":true,"selected":"1","selectedAt":"{}"}}"#, now.plus_seconds(-60 * minutes).ok().unwrap().o()), "").ok().unwrap();
-            let decision = critical_decision(&accounts(held), &parse(part, "").ok().unwrap(), "1", &state, now).ok().unwrap();
+            let decision = critical_decision(&accounts(held, other), &parse(part, "").ok().unwrap(), "1", &state, now).ok().unwrap();
             (decision.g("selected").ok().unwrap().s().ok().unwrap(), decision.g("reason").ok().unwrap().s().ok().unwrap())
         };
         let unset = r#"{"critical":{"enabled":true}}"#;
         let kept = ("1".to_string(), "retained to avoid churn".to_string());
         let moved = ("2".to_string(), "largest remaining allowance".to_string());
-        assert_eq!(chosen(unset, 10, 5), kept);
-        assert_eq!(chosen(unset, 10, 14), kept);
-        assert_eq!(chosen(unset, 10, 16), moved);
-        assert_eq!(chosen(unset, 0, 5), moved);
-        assert_eq!(chosen(r#"{"critical":{"enabled":true,"dwellSeconds":60}}"#, 10, 5), moved);
+        assert_eq!(chosen(unset, 10.0, 20.0, 5), kept);
+        assert_eq!(chosen(unset, 10.0, 20.0, 14), kept);
+        assert_eq!(chosen(unset, 10.0, 20.0, 16), moved);
+        assert_eq!(chosen(unset, 0.0, 20.0, 5), moved);
+        assert_eq!(chosen(r#"{"critical":{"enabled":true,"dwellSeconds":60}}"#, 10.0, 20.0, 5), moved);
+        assert_eq!(chosen(unset, 10.0, 11.5, 16), moved);
+        assert_eq!(chosen(unset, 10.0, 10.5, 16), kept);
+    }
+
+    /// A policy may set the dwell anywhere from a minute to an hour; the poll keeps its
+    /// own one-to-five-minute range.
+    #[test]
+    fn a_dwell_of_up_to_an_hour_is_accepted() {
+        let said = |critical: &str| assert_critical_policy(&parse(&format!(r#"{{"critical":{critical}}}"#), "").ok().unwrap()).err().map(|stop| stop.message());
+        assert_eq!(said(r#"{"dwellSeconds":60}"#), None);
+        assert_eq!(said(r#"{"dwellSeconds":3600}"#), None);
+        assert_eq!(said(r#"{"dwellSeconds":59}"#).as_deref(), Some("Critical dwell must be 60-3600 seconds."));
+        assert_eq!(said(r#"{"dwellSeconds":3601}"#).as_deref(), Some("Critical dwell must be 60-3600 seconds."));
+        assert_eq!(said(r#"{"pollSeconds":301}"#).as_deref(), Some("Critical timing must be 60-300 seconds."));
     }
 }
