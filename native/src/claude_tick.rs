@@ -59,12 +59,6 @@ pub struct Collected {
 
 /// The states only a person signing in again can end.
 const NEEDS_HUMAN: [&str; 2] = ["relogin_required", "no_credentials"];
-/// How long after leaving an account the work is not moved back to it while the account
-/// in use is still eligible. A switch is not free: the provider silently drops the running
-/// session's earlier thinking and the new account rebuilds the prompt cache, so a switch
-/// undone minutes later pays that twice for nothing. An account in use that is no longer
-/// eligible (used up, signed out, unreadable) is left at once, as before.
-const FLIP_BACK_HOLD_S: f64 = 1_800.0;
 /// How many tests of one stored sign-in may fail before it is called dead.
 const SPENT_AFTER: i32 = 2;
 
@@ -407,9 +401,11 @@ pub fn claude_tick(request: &Request) -> R<Option<Collected>> {
     // left; judged by its last reading the account in use would be kept, and the next good
     // reading would move the work straight back. Too old to judge by, or saying itself
     // that the work should move, the reading leaves selection as it was. Late includes
-    // cswap's `token_expired`: the access token of the account in use ran out and its
-    // renewal waits for the next pass, which happens every few hours and clears by itself.
-    let mut active_ok = selection.active_ok;
+    // cswap's `token_expired`: the access token of the account in use expires every few
+    // hours, and cswap says so until its next pass renews it. Judged by its last reading,
+    // the account in use also keeps the hold on moving back to the account just left
+    // (`claude_selection`).
+    let mut held_back = selection.held_back;
     if target.is_some_and(|target| target != active) {
         if let Some((young, ageless)) = last_reading(&acc.get(active), active, &plans, policy, now, max_age)? {
             let mut judged = Accounts::default();
@@ -419,16 +415,8 @@ pub fn claude_tick(request: &Request) -> R<Option<Collected>> {
             let judged = claude_selection(&ageless, &prefer, &judged, active, now, &critical_prior)?;
             if judged.target.is_null() {
                 target = None;
+                held_back = judged.held_back;
             }
-            active_ok |= judged.active_ok;
-        }
-    }
-    // Nor is the work moved back to the account it just left while the one in use is
-    // still eligible, now or by a last reading that is only late, whatever reordered them
-    // in between.
-    if let Some(back) = target.filter(|target| *target != active && active_ok) {
-        if flip_back(&critical_prior, active, back, now)? {
-            target = None;
         }
     }
 
@@ -993,6 +981,8 @@ pub fn claude_tick(request: &Request) -> R<Option<Collected>> {
         "switching disabled"
     } else if switched {
         "switched to higher ranked eligible account"
+    } else if held_back {
+        "retained current account: the account just left is held back for 30 minutes"
     } else {
         "retained current account"
     };
@@ -1070,21 +1060,6 @@ fn last_reading(e: &V, slot: i32, plans: &V, policy: &V, now: Dto, max_age: f64)
     young.set("h5", normalized.g("shortRemaining")?)?;
     young.set("h7", normalized.g("weeklyRemaining")?)?;
     Ok(Some((young, ageless)))
-}
-
-/// Whether moving to `target` would move the work back to the account this collector left
-/// less than `FLIP_BACK_HOLD_S` ago, judged by what the last collection recorded: the
-/// account it left, the one it chose and when. A record whose choice is not the account in
-/// use (someone switched by hand since) holds nothing back.
-fn flip_back(recorded: &V, active: i32, target: i32, now: Dto) -> R<bool> {
-    if !recorded.g("selected")?.sv()?.ceq_s(&active.to_string())? || !recorded.g("left")?.sv()?.ceq_s(&target.to_string())? {
-        return Ok(false);
-    }
-    let V::Str(since) = recorded.g("selectedAt")? else { return Ok(false) };
-    Ok(match catch(|| Dto::parse(&since))? {
-        Some(since) => (0.0..FLIP_BACK_HOLD_S).contains(&now.since(since).total_seconds()),
-        None => false,
-    })
 }
 
 #[cfg(test)]
@@ -2152,6 +2127,35 @@ pub(crate) mod tests {
         assert_eq!(run("flip-back-hand-to-three", &p3, &trio, &[moved.clone(), on_three(60)]), [switch("2"), switch("1")]);
         let kept = (60, listed(3, &[old.clone(), two(100), three()]));
         assert_eq!(run("flip-back-kept-three", &p3, &trio, &[moved, kept, on_three(120)]), [switch("2"), none(), switch("1")]);
+    }
+
+    /// While the move back is held, the overview and the agent interface name the account
+    /// the collector keeps, read from the status it wrote, and the status says why.
+    #[test]
+    fn the_overview_and_the_agent_interface_keep_the_hold_too() {
+        let row = |email: &str| format!(r#"{{"identityKey":"{}","observedAt":"2026-10-06T11:58:00.0000000+00:00","nextAttemptAt":"2026-10-07T12:00:00.0000000+00:00","status":"detected","profile":"claude-max-20x"}}"#, crate::sha256::hash(&format!("{email}|")));
+        let two = r#"{"number":2,"email":"two@example.invalid","usageStatus":"ok","usageAgeSeconds":30,"usage":{"fiveHour":{"pct":10,"resetsAt":"2026-10-06T16:30:00.0000000+00:00"},"sevenDay":{"pct":30,"resetsAt":"2026-10-11T12:00:00.0000000+00:00"}}}"#;
+        let listed = |active: i32, age: i32| format!(r#"{{"schemaVersion":1,"activeAccountNumber":{active},"accounts":[{},{two}]}}"#, read_aged(1, EMAIL_ONE, "ok", age, 20));
+        let p = policy(DUO);
+        let lab = Lab::new("flip-back-views");
+        std::fs::write(lab.state.join("claude-plans.json"), format!(r#"{{"schemaVersion":1,"accounts":{{"1":{},"2":{}}}}}"#, row(EMAIL_ONE), row(EMAIL_TWO))).unwrap();
+        lab.list(&listed(1, 2000));
+        lab.tick_in(&lab.state, &p, false).ok().unwrap();
+        lab.later.set(60);
+        lab.list(&listed(2, 30));
+        let status = lab.tick_in(&lab.state, &p, false).ok().unwrap().unwrap().payload;
+        assert_eq!(lab.calls(), ["switch 2"]);
+        assert_eq!(text(&status, "critical.left"), r#""1""#);
+        assert_eq!(text(&status, "decision.reason"), r#""retained current account: the account just left is held back for 30 minutes""#);
+        let now = Dto::parse(NOON).ok().unwrap().plus_seconds(60).ok().unwrap();
+        crate::display::packaged_data(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+        let overview = crate::overview::provider_overview(&status, &p, now).unwrap_or_else(|stop| panic!("{}", stop.message()));
+        assert_eq!(text(&overview, "claude.selected"), "2");
+        std::fs::write(lab.state.join("policy.json"), DUO).unwrap();
+        std::fs::write(lab.state.join("status.json"), json::compact(&status, 24).ok().unwrap()).unwrap();
+        let ready = crate::agent::answer("readiness", &lab.state, "claude", "", now).ok().unwrap();
+        assert_eq!((text(&ready, "data.proposedSlot"), text(&ready, "data.requiresSelection")), (r#""2""#.to_string(), "false".to_string()), "{}", json::compact(&ready, 24).ok().unwrap());
+        lab.done();
     }
 
     /// A row that is missing on a reading already too old says only that it is old.

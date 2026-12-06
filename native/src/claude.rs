@@ -144,12 +144,21 @@ pub fn claude_provider_decision(policy: &V, prefer: &[i32], accounts: &Accounts,
     provider_decision(&observations.into(), &decision_policy, context.unwrap_or(&observing), now)
 }
 
+/// How long after leaving an account the work is not moved back to it while the account
+/// in use is still eligible. A switch is not free: the provider silently drops the running
+/// session's earlier thinking and the new account rebuilds the prompt cache, so a switch
+/// undone minutes later pays that twice for nothing. An account in use that is no longer
+/// eligible (used up, signed out, unreadable) is left at once, as before.
+pub const FLIP_BACK_HOLD_S: f64 = 1_800.0;
+
 /// What Get-ClaudeSelection answers.
 pub struct Selection {
     /// The account to move to, when it is not the active one.
     pub target: V,
     /// Whether the active account is still eligible.
     pub active_ok: bool,
+    /// Whether a move back to the account just left was held back (`FLIP_BACK_HOLD_S`).
+    pub held_back: bool,
     pub ranked: Vec<i32>,
     pub critical: V,
 }
@@ -159,12 +168,35 @@ pub fn claude_selection(policy: &V, prefer: &[i32], accounts: &Accounts, active:
     let decision = claude_provider_decision(policy, prefer, accounts, active, now, critical_state, None)?;
     let active_text = active.to_string();
     let proposed = decision.g("proposedSlot")?;
-    let target = if proposed.t()? && proposed.ne_s(&active_text)? { V::I32(proposed.to_int()?) } else { V::Null };
+    let mut target = if proposed.t()? && proposed.ne_s(&active_text)? { V::I32(proposed.to_int()?) } else { V::Null };
     let active_ok = filter(&decision.g("accounts")?.each(), |account| Ok(account.g("id")?.eq_s(&active_text)? && account.g("eligible")?.t()?))?.len() == 1;
+    // Nor is the work moved back to the account the collector just left while the one in
+    // use is still eligible, whatever reordered them in between. The collector, the
+    // overview and the agent interface all ask here, so they agree on the hold.
+    let held_back = active_ok && target.t()? && flip_back(critical_state, active, target.to_int()?, now)?;
+    if held_back {
+        target = V::Null;
+    }
     let critical = decision.g("critical")?;
     let ranked = if critical.g("active")?.t()? { decision.g("ranked")? } else { decision.g("allRanked")? };
     let ranked = ranked.each().iter().map(V::to_int).collect::<R<Vec<i32>>>()?;
-    Ok(Selection { target, active_ok, ranked, critical })
+    Ok(Selection { target, active_ok, held_back, ranked, critical })
+}
+
+/// Whether moving to `target` would move the work back to the account the collector left
+/// less than `FLIP_BACK_HOLD_S` ago, judged by what its last collection recorded in the
+/// critical state: the account it left (`left`), the one it chose (`selected`) and when
+/// (`selectedAt`). A record whose choice is not the account in use (someone switched by
+/// hand since) holds nothing back, and neither does a `selectedAt` still to come.
+fn flip_back(recorded: &V, active: i32, target: i32, now: Dto) -> R<bool> {
+    if !recorded.t()? || !recorded.g("selected")?.sv()?.ceq_s(&active.to_string())? || !recorded.g("left")?.sv()?.ceq_s(&target.to_string())? {
+        return Ok(false);
+    }
+    let V::Str(since) = recorded.g("selectedAt")? else { return Ok(false) };
+    Ok(match catch(|| Dto::parse(&since))? {
+        Some(since) => (0.0..FLIP_BACK_HOLD_S).contains(&now.since(since).total_seconds()),
+        None => false,
+    })
 }
 
 #[cfg(test)]
@@ -329,5 +361,24 @@ observe held|observe_only|2|False|False|False|1|1=eligible/True/True,2=eligible/
         let used = claude_selection(&policy, &[1, 2], &accounts, 2, now, &V::Null).ok().unwrap();
         assert!(!used.active_ok);
         assert_eq!(used.target.to_int().ok().unwrap(), 1);
+    }
+
+    /// The hold counts from the recorded choice and only forward: half an hour after it,
+    /// or a choice recorded for a time still to come, holds nothing back.
+    #[test]
+    fn the_hold_on_moving_back_runs_half_an_hour_from_the_recorded_choice() {
+        let now = Dto::parse("2026-10-06T12:00:00.0000000+00:00").ok().unwrap();
+        let held = |selected: &str, left: &str, seconds: i64| {
+            let at = now.plus_seconds(seconds).ok().unwrap().o();
+            flip_back(&parse(&format!(r#"{{"selected":"{selected}","left":"{left}","selectedAt":"{at}"}}"#), "").ok().unwrap(), 2, 1, now).ok().unwrap()
+        };
+        assert!(held("2", "1", 0));
+        assert!(held("2", "1", -60));
+        assert!(held("2", "1", -1_799));
+        assert!(!held("2", "1", -1_800));
+        assert!(!held("2", "1", 60));
+        assert!(!held("3", "1", -60));
+        assert!(!held("2", "3", -60));
+        assert!(!flip_back(&V::Null, 2, 1, now).ok().unwrap());
     }
 }
