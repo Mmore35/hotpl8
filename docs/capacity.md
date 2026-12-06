@@ -52,7 +52,7 @@ This is opt-in under `critical` for Claude, or `codex.critical` for Codex, in a 
   "floorPercent": 1,
   "drainToZero": false,
   "pollSeconds": 60,
-  "dwellSeconds": 60,
+  "dwellSeconds": 900,
   "advantagePercent": 10
 }
 ```
@@ -63,7 +63,7 @@ Set entry at least as high as your ordinary five-hour margin to avoid a gap betw
 
 This is account selection, not a billing cutoff. Native usage readings can lag, and switching credentials cannot retract an in-flight request. If paid extra usage must never occur, disable it in the provider account settings as well.
 
-The default floor leaves 1%; `drainToZero: true` admits any positive measured remainder. Reported zero stays ineligible. A positive remainder is not a promise that an arbitrary prompt will finish. Dwell and a required advantage prevent constant bouncing; an unusable current account can be replaced immediately. Pauses and holds still apply. Warming/probe budgets and cooldowns remain independent of faster observation.
+The default floor leaves 1%; `drainToZero: true` admits any positive measured remainder. Reported zero stays ineligible. A positive remainder is not a promise that an arbitrary prompt will finish. Dwell (900 seconds unless set; 60 to 3600 allowed) and a required advantage prevent constant bouncing, because every switch silently drops the running session's earlier thinking and forces a prompt-cache rebuild on the new account; an unusable current account can be replaced immediately. Pauses and holds still apply. Warming/probe budgets and cooldowns remain independent of faster observation.
 
 The Windows collector wakes once per minute and checks persisted per-provider due times: normally 300 seconds, 60 in critical mode. Failure backoff takes precedence. Existing installations must update their owned collector task through installation to obtain the faster wake interval. Never run two collectors against one state directory. macOS scheduling and native-session verification remain in the [Mac handoff](plans/macos-handoff.md).
 

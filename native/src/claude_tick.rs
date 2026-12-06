@@ -59,6 +59,12 @@ pub struct Collected {
 
 /// The states only a person signing in again can end.
 const NEEDS_HUMAN: [&str; 2] = ["relogin_required", "no_credentials"];
+/// How long after leaving an account the work is not moved back to it while the account
+/// in use is still eligible. A switch is not free: the provider silently drops the running
+/// session's earlier thinking and the new account rebuilds the prompt cache, so a switch
+/// undone minutes later pays that twice for nothing. An account in use that is no longer
+/// eligible (used up, signed out, unreadable) is left at once, as before.
+const FLIP_BACK_HOLD_S: f64 = 1_800.0;
 /// How many tests of one stored sign-in may fail before it is called dead.
 const SPENT_AFTER: i32 = 2;
 
@@ -400,7 +406,9 @@ pub fn claude_tick(request: &Request) -> R<Option<Collected>> {
     // is out of the running while late, so the one other account can be the only choice
     // left; judged by its last reading the account in use would be kept, and the next good
     // reading would move the work straight back. Too old to judge by, or saying itself
-    // that the work should move, the reading leaves selection as it was.
+    // that the work should move, the reading leaves selection as it was. Late includes
+    // cswap's `token_expired`: the access token of the account in use ran out and its
+    // renewal waits for the next pass, which happens every few hours and clears by itself.
     if target.is_some_and(|target| target != active) {
         if let Some((young, ageless)) = last_reading(&acc.get(active), active, &plans, policy, now, max_age)? {
             let mut judged = Accounts::default();
@@ -410,6 +418,13 @@ pub fn claude_tick(request: &Request) -> R<Option<Collected>> {
             if claude_selection(&ageless, &prefer, &judged, active, now, &critical_prior)?.target.is_null() {
                 target = None;
             }
+        }
+    }
+    // Nor is the work moved back to the account it just left while the one in use is
+    // still eligible, whatever reordered them in between.
+    if let Some(back) = target.filter(|target| *target != active && selection.active_ok) {
+        if flip_back(&critical_prior, active, back, now)? {
+            target = None;
         }
     }
 
@@ -445,6 +460,7 @@ pub fn claude_tick(request: &Request) -> R<Option<Collected>> {
     };
 
     let mut switched = false;
+    let was = active;
     if let Some(target) = target.filter(|target| actions.switching && *target != active && hold.is_none()) {
         if authorized(active, "rebind", target)? {
             let moved = process::run(&cswap, &["switch", &target.to_string()], 20_000)?;
@@ -462,6 +478,18 @@ pub fn claude_tick(request: &Request) -> R<Option<Collected>> {
     critical.set("selected", active.to_string().into())?;
     let selected_at = critical_prior.g("selectedAt")?;
     critical.set("selectedAt", if switched || !selected_at.t()? { now.o().into() } else { selected_at })?;
+    // The account this collection left, kept while the binding stays as recorded: a switch
+    // made outside HotPl8 makes it no one's to hold back from.
+    let left = if switched {
+        V::from(was.to_string())
+    } else if critical_prior.g("selected")?.sv()?.ceq_s(&active.to_string())? {
+        critical_prior.g("left")?
+    } else {
+        V::Null
+    };
+    if !left.is_null() {
+        critical.add_member("left", left, true)?;
+    }
     files::write_json(&state.join("critical-claude.json"), &critical, 6)?;
     let critical_active = critical.g("active")?.t()?;
 
@@ -992,7 +1020,7 @@ fn last_reading(e: &V, slot: i32, plans: &V, policy: &V, now: Dto, max_age: f64)
     let status = a.g("usageStatus")?;
     let (usage, age) = if status.eq_s("ok")? {
         (a.g("usage")?, a.g("usageAgeSeconds")?)
-    } else if status.eq_s("unavailable")? {
+    } else if status.eq_s("unavailable")? || status.eq_s("token_expired")? {
         (a.g("lastGoodUsage")?, a.g("lastGoodAgeSeconds")?)
     } else {
         return Ok(None);
@@ -1038,6 +1066,21 @@ fn last_reading(e: &V, slot: i32, plans: &V, policy: &V, now: Dto, max_age: f64)
     young.set("h5", normalized.g("shortRemaining")?)?;
     young.set("h7", normalized.g("weeklyRemaining")?)?;
     Ok(Some((young, ageless)))
+}
+
+/// Whether moving to `target` would move the work back to the account this collector left
+/// less than `FLIP_BACK_HOLD_S` ago, judged by what the last collection recorded: the
+/// account it left, the one it chose and when. A record whose choice is not the account in
+/// use (someone switched by hand since) holds nothing back.
+fn flip_back(recorded: &V, active: i32, target: i32, now: Dto) -> R<bool> {
+    if !recorded.g("selected")?.sv()?.ceq_s(&active.to_string())? || !recorded.g("left")?.sv()?.ceq_s(&target.to_string())? {
+        return Ok(false);
+    }
+    let V::Str(since) = recorded.g("selectedAt")? else { return Ok(false) };
+    Ok(match catch(|| Dto::parse(&since))? {
+        Some(since) => now.since(since).total_seconds() < FLIP_BACK_HOLD_S,
+        None => false,
+    })
 }
 
 #[cfg(test)]
@@ -1677,11 +1720,11 @@ pub(crate) mod tests {
         }
         lab.list(&three(1, [0.0, 17.0, 21.0], 0));
         told.shown("enter", &p, &rotating, false);
-        // A one-minute dwell prevents an immediate bounce.
+        // A fifteen-minute dwell prevents an immediate bounce.
         lab.list(&three(3, [0.0, 17.0, 16.0], 0));
         told.shown("dwell", &p, &rotating, false);
         let kept = json::read_or_null(&rotating.join("critical-claude.json"));
-        kept.set("selectedAt", "2026-10-06T11:58:00.0000000+00:00".into()).ok().unwrap();
+        kept.set("selectedAt", "2026-10-06T11:44:00.0000000+00:00".into()).ok().unwrap();
         files::write_json(&rotating.join("critical-claude.json"), &kept, 6).ok().unwrap();
         told.shown("after dwell", &p, &rotating, false);
         // Exhaustion does not wait for the dwell.
@@ -1999,13 +2042,14 @@ pub(crate) mod tests {
     }
 
     /// The active account read `age` seconds ago, as cswap lists it when the read is `ok`
-    /// and when it could not be renewed (`unavailable`, with the last good one beside it).
+    /// and when it could not be renewed (`unavailable`, or `token_expired` while its access
+    /// token waits to be renewed, with the last good one beside it).
     fn read_aged(number: i32, email: &str, status: &str, age: i32, five: i32) -> String {
         let usage = format!(r#"{{"fiveHour":{{"pct":{five},"resetsAt":"2026-10-06T13:00:00.0000000+00:00"}},"sevenDay":{{"pct":50,"resetsAt":"2026-10-09T12:00:00.0000000+00:00"}}}}"#);
         if status == "ok" {
             format!(r#"{{"number":{number},"email":"{email}","usageStatus":"ok","usageAgeSeconds":{age},"usage":{usage}}}"#)
         } else {
-            format!(r#"{{"number":{number},"email":"{email}","usageStatus":"unavailable","usage":null,"lastGoodUsage":{usage},"lastGoodAgeSeconds":{age}}}"#)
+            format!(r#"{{"number":{number},"email":"{email}","usageStatus":"{status}","usage":null,"lastGoodUsage":{usage},"lastGoodAgeSeconds":{age}}}"#)
         }
     }
 
@@ -2025,11 +2069,58 @@ pub(crate) mod tests {
         assert_eq!(switches("late-fresh", read_aged(1, EMAIL_ONE, "ok", 30, 20)), Vec::<String>::new());
         assert_eq!(switches("late-stale", read_aged(1, EMAIL_ONE, "ok", 1000, 20)), Vec::<String>::new());
         assert_eq!(switches("late-unavailable", read_aged(1, EMAIL_ONE, "unavailable", 60, 20)), Vec::<String>::new());
+        // cswap renews the token of the account in use every few hours, and says
+        // `token_expired` until it has. That is a late reading, not a lost account.
+        assert_eq!(switches("late-token-expired", read_aged(1, EMAIL_ONE, "token_expired", 60, 20)), Vec::<String>::new());
+        assert_eq!(switches("late-token-expired-spent", read_aged(1, EMAIL_ONE, "token_expired", 60, 90)), vec!["switch 2"]);
         assert_eq!(switches("late-too-old", read_aged(1, EMAIL_ONE, "ok", 2000, 20)), vec!["switch 2"]);
         assert_eq!(switches("late-spent", read_aged(1, EMAIL_ONE, "ok", 1000, 90)), vec!["switch 2"]);
         // An Ultra account, read with no five-hour window, is held the same way.
         assert_eq!(switches("late-ultra-stale", account_read(1, EMAIL_ONE, 1000, WEEK)), Vec::<String>::new());
         assert_eq!(switches("late-ultra-unavailable", account_withheld(1, EMAIL_ONE, 60, WEEK)), Vec::<String>::new());
+    }
+
+    /// A collection that moved the work away from an account does not move it back for
+    /// half an hour while the account it moved to is still eligible: each switch drops the
+    /// running session's earlier thinking and rebuilds the prompt cache, so a move undone
+    /// minutes later pays twice for nothing. An account in use that is used up is still
+    /// left at once, and a switch made by hand holds nothing back.
+    #[test]
+    fn the_work_is_not_moved_back_to_the_account_it_just_left() {
+        let row = |email: &str| format!(r#"{{"identityKey":"{}","observedAt":"2026-10-06T11:58:00.0000000+00:00","nextAttemptAt":"2026-10-07T12:00:00.0000000+00:00","status":"detected","profile":"claude-max-20x"}}"#, crate::sha256::hash(&format!("{email}|")));
+        let plans = format!(r#"{{"schemaVersion":1,"accounts":{{"1":{},"2":{}}}}}"#, row(EMAIL_ONE), row(EMAIL_TWO));
+        // Account 1 resets sooner, so soonest-reset prefers it whenever it can judge it.
+        let two = |five: i32| format!(r#"{{"number":2,"email":"{EMAIL_TWO}","usageStatus":"ok","usageAgeSeconds":30,"usage":{{"fiveHour":{{"pct":{five},"resetsAt":"2026-10-06T16:30:00.0000000+00:00"}},"sevenDay":{{"pct":30,"resetsAt":"2026-10-11T12:00:00.0000000+00:00"}}}}}}"#);
+        let listed = |active: i32, one: String, two: String| format!(r#"{{"schemaVersion":1,"activeAccountNumber":{active},"accounts":[{one},{two}]}}"#);
+        let p = policy(DUO);
+        let run = |name: &str, steps: &[(i64, String)]| -> Vec<Vec<String>> {
+            let lab = Lab::new(name);
+            std::fs::write(lab.state.join("claude-plans.json"), &plans).unwrap();
+            let mut seen = Vec::new();
+            for (later, list) in steps {
+                let before = lab.calls().len();
+                lab.later.set(*later);
+                lab.list(list);
+                lab.tick_in(&lab.state, &p, false).ok().unwrap();
+                seen.push(lab.calls().into_iter().skip(before).filter(|call| call.starts_with("switch")).collect());
+            }
+            lab.done();
+            seen
+        };
+        let none = Vec::<String>::new;
+        let switch = |slot: &str| vec![format!("switch {slot}")];
+        // A reading of account 1 too old to judge by moves the work to 2. Read again a
+        // minute later, 1 would be chosen; it is not, until half an hour has passed.
+        let moved = (0, listed(1, read_aged(1, EMAIL_ONE, "ok", 2000, 20), two(10)));
+        let back = |later: i64| (later, listed(2, read_aged(1, EMAIL_ONE, "ok", 30, 20), two(10)));
+        assert_eq!(run("flip-back-held", &[moved.clone(), back(60), back(29 * 60)]), [switch("2"), none(), none()]);
+        assert_eq!(run("flip-back-after-hold", &[moved.clone(), back(60), back(31 * 60)]), [switch("2"), none(), switch("1")]);
+        // Account 2 used up inside the half hour is left at once.
+        let spent = (60, listed(2, read_aged(1, EMAIL_ONE, "ok", 30, 20), two(100)));
+        assert_eq!(run("flip-back-spent", &[moved.clone(), spent]), [switch("2"), switch("1")]);
+        // On 2 without HotPl8 having moved it there, nothing is held back from 1.
+        let at_two = (0, listed(2, read_aged(1, EMAIL_ONE, "ok", 2000, 20), two(10)));
+        assert_eq!(run("flip-back-by-hand", &[at_two, back(60)]), [none(), switch("1")]);
     }
 
     /// A row that is missing on a reading already too old says only that it is old.
