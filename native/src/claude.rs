@@ -172,8 +172,10 @@ pub fn claude_selection(policy: &V, prefer: &[i32], accounts: &Accounts, active:
     let active_ok = filter(&decision.g("accounts")?.each(), |account| Ok(account.g("id")?.eq_s(&active_text)? && account.g("eligible")?.t()?))?.len() == 1;
     // Nor is the work moved back to the account the collector just left while the one in
     // use is still eligible, whatever reordered them in between. The collector, the
-    // overview and the agent interface all ask here, so they agree on the hold.
-    let held_back = active_ok && target.t()? && flip_back(critical_state, active, target.to_int()?, now)?;
+    // overview and the agent interface all ask here, so they agree on the hold. A move to a
+    // better tier (a work account from a reserve one, a healthy one from a degraded one) is
+    // not churn and is not held, as with the ordinary churn protection.
+    let held_back = active_ok && target.t()? && !better_tier(&decision.g("accounts")?.each(), &target, &active_text)? && flip_back(critical_state, active, target.to_int()?, now)?;
     if held_back {
         target = V::Null;
     }
@@ -181,6 +183,22 @@ pub fn claude_selection(policy: &V, prefer: &[i32], accounts: &Accounts, active:
     let ranked = if critical.g("active")?.t()? { decision.g("ranked")? } else { decision.g("allRanked")? };
     let ranked = ranked.each().iter().map(V::to_int).collect::<R<Vec<i32>>>()?;
     Ok(Selection { target, active_ok, held_back, ranked, critical })
+}
+
+/// Whether `target` ranks in a better tier than the account in use: a work account over a
+/// reserve one, then a healthy one over a degraded one (the order `rank_order` sorts by).
+fn better_tier(accounts: &[V], target: &V, active: &str) -> R<bool> {
+    let tier = |id: &str| -> R<Option<(bool, bool)>> {
+        let rows = filter(accounts, |account| account.g("id")?.eq_s(id))?;
+        Ok(match rows.as_slice() {
+            [row] => Some((row.g("reserve")?.t()?, row.g("degraded")?.t()?)),
+            _ => None,
+        })
+    };
+    Ok(match (tier(&target.sv()?.s()?)?, tier(active)?) {
+        (Some(target), Some(active)) => target < active,
+        _ => false,
+    })
 }
 
 /// Whether moving to `target` would move the work back to the account the collector left

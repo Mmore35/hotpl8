@@ -7,7 +7,7 @@
 
 use crate::activity::add_action_event;
 use crate::automation::{action_block, add_attempt, hold, pause};
-use crate::claude::{claude_provider_decision, claude_selection, margin_7d_for, model_block, test_ok, Accounts};
+use crate::claude::{claude_provider_decision, claude_selection, margin_7d_for, model_block, test_ok, Accounts, FLIP_BACK_HOLD_S};
 use crate::contract::provider_account;
 use crate::control::{action_authorization, control_generation, provider_action_context};
 use crate::cswap;
@@ -975,6 +975,7 @@ pub fn claude_tick(request: &Request) -> R<Option<Collected>> {
         }
     }
 
+    let held_why = format!("retained current account: the account just left is held back for {} minutes", FLIP_BACK_HOLD_S / 60.0);
     let why = if hold.is_some() {
         "switch held"
     } else if !actions.switching {
@@ -982,7 +983,7 @@ pub fn claude_tick(request: &Request) -> R<Option<Collected>> {
     } else if switched {
         "switched to higher ranked eligible account"
     } else if held_back {
-        "retained current account: the account just left is held back for 30 minutes"
+        held_why.as_str()
     } else {
         "retained current account"
     };
@@ -2063,8 +2064,8 @@ pub(crate) mod tests {
     /// half an hour while the account it moved to is still eligible, now or by a last
     /// reading that is only late: each switch drops the running session's earlier thinking
     /// and rebuilds the prompt cache, so a move undone minutes later pays twice for nothing.
-    /// An account in use that is used up is still left at once, and a switch made by hand
-    /// holds nothing back.
+    /// An account in use that is used up is still left at once, a move back to a better tier
+    /// is not held, and a switch made by hand holds nothing back.
     #[test]
     fn the_work_is_not_moved_back_to_the_account_it_just_left() {
         const EMAIL_THREE: &str = "three@example.invalid";
@@ -2085,6 +2086,8 @@ pub(crate) mod tests {
         let three = || other(3, EMAIL_THREE, "ok", 10, "18:00");
         let listed = |active: i32, accounts: &[String]| format!(r#"{{"schemaVersion":1,"activeAccountNumber":{active},"accounts":[{}]}}"#, accounts.join(","));
         let (p, p3) = (policy(DUO), policy(&with(&with(DUO, "[1,2]", "[1,2,3]"), r#""2":"Small""#, r#""2":"Small","3":"Spare""#)));
+        // The status reason of the last collection `run` made.
+        let reason = std::cell::RefCell::new(String::new());
         let run = |name: &str, policy: &V, plans: &str, steps: &[(i64, String)]| -> Vec<Vec<String>> {
             let lab = Lab::new(name);
             std::fs::write(lab.state.join("claude-plans.json"), plans).unwrap();
@@ -2093,12 +2096,14 @@ pub(crate) mod tests {
                 let before = lab.calls().len();
                 lab.later.set(*later);
                 lab.list(list);
-                lab.tick_in(&lab.state, policy, false).ok().unwrap();
+                let status = lab.tick_in(&lab.state, policy, false).ok().unwrap().unwrap().payload;
+                *reason.borrow_mut() = text(&status, "decision.reason");
                 seen.push(lab.calls().into_iter().skip(before).filter(|call| call.starts_with("switch")).collect());
             }
             lab.done();
             seen
         };
+        let held = r#""retained current account: the account just left is held back for 30 minutes""#;
         let none = Vec::<String>::new;
         let switch = |slot: &str| vec![format!("switch {slot}")];
         // A reading of account 1 too old to judge by moves the work to 2. Read again a
@@ -2107,6 +2112,7 @@ pub(crate) mod tests {
         let moved = (0, listed(1, &[old.clone(), two(10)]));
         let back = |later: i64| (later, listed(2, &[fresh.clone(), two(10)]));
         assert_eq!(run("flip-back-held", &p, &duo, &[moved.clone(), back(60), back(29 * 60)]), [switch("2"), none(), none()]);
+        assert_eq!(*reason.borrow(), held);
         assert_eq!(run("flip-back-after-hold", &p, &duo, &[moved.clone(), back(60), back(31 * 60)]), [switch("2"), none(), switch("1")]);
         // Account 2 used up inside the half hour is left at once.
         let spent = (60, listed(2, &[fresh.clone(), two(100)]));
@@ -2116,7 +2122,16 @@ pub(crate) mod tests {
         for status in ["token_expired", "unavailable"] {
             let late = (60, listed(2, &[fresh.clone(), other(2, EMAIL_TWO, status, 10, "16:30")]));
             assert_eq!(run(&format!("flip-back-late-{status}"), &p, &duo, &[moved.clone(), late]), [switch("2"), none()], "{status}");
+            assert_eq!(*reason.borrow(), held, "{status}");
         }
+        // A move to a better tier is not held: back to work account 1 from reserve 2 once 1
+        // has room again, or to a healthy 1 from a 2 whose week has turned low.
+        let reserve = policy(&with(DUO, r#""reserve":[]"#, r#""reserve":[2]"#));
+        let used_up = (0, listed(1, &[read_aged(1, EMAIL_ONE, "ok", 30, 100), two(10)]));
+        assert_eq!(run("flip-back-from-reserve", &reserve, &duo, &[used_up, back(60)]), [switch("2"), switch("1")]);
+        let low_week = other(2, EMAIL_TWO, "ok", 10, "16:30").replace(r#""sevenDay":{"pct":30"#, r#""sevenDay":{"pct":85"#);
+        let degraded = (60, listed(2, &[fresh.clone(), low_week]));
+        assert_eq!(run("flip-back-from-degraded", &p, &duo, &[moved.clone(), degraded]), [switch("2"), switch("1")]);
         // On 2 without HotPl8 having moved it there, nothing is held back from 1.
         let at_two = (0, listed(2, &[old.clone(), two(10)]));
         assert_eq!(run("flip-back-by-hand", &p, &duo, &[at_two, back(60)]), [none(), switch("1")]);
