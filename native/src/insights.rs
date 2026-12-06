@@ -12,7 +12,7 @@ use crate::json;
 use crate::overview::{format_overview, park_candidates, provider_overview};
 use crate::pause::pause;
 use crate::ps::*;
-use crate::registry::{configured_providers, copy, provider_state_directory, provider_view};
+use crate::registry::{configured_providers, copy, provider_in_use, provider_state_directory, provider_view};
 use crate::replay::replay;
 use crate::time::Dto;
 use crate::{cat, hash, obj};
@@ -166,7 +166,11 @@ pub fn format_status(status: &V, policy: &V, state_directory: &Path, now: Dto) -
         let view = provider_view(status, policy, &registration.g("id")?.s()?, &["providerOverview", "parkCandidates"])?;
         let name = name_text(&registration.g("name")?)?;
         let snapshot = view.g("snapshot")?;
-        if view.g("provider")?.eq_s("claude")? {
+        // Readings kept from before its last account was parked are not this provider's
+        // state: it has none, and is not read.
+        if !provider_in_use(policy, &registration.g("id")?.s()?)? {
+            lines.push(cat!(name, ": no accounts."));
+        } else if view.g("provider")?.eq_s("claude")? {
             lines.push(safe_text(&cat!(name, ": active slot ", snapshot.g("active")?, " | ", snapshot.g("verdict")?)));
             for account in snapshot.g("slots")?.arr() {
                 // An account with no five-hour limit has no five-hour part to its row.
@@ -469,6 +473,31 @@ mod tests {
             format_explanation(&parse(&shown, "").ok().unwrap(), now, false).ok().unwrap(),
             ["Observed: 2026-09-13T12:00:00.0000000+00:00", "Claude: switch held; policy balanced", "  slot 2: model_below_margin; rank 1", NATIVE]
         );
+    }
+
+    #[test]
+    fn status_says_a_provider_with_no_account_has_none() {
+        set_core(false);
+        crate::display::packaged_data(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+        let directory = crate::files::tests::scratch("insights-no-account");
+        let now = Dto::parse("2026-10-06T12:00:00.0000000+00:00").ok().unwrap();
+        // The last Codex reading was kept from October 1, before every account was parked.
+        let status = parse(
+            r#"{"generatedAt":"2026-10-06T11:59:00.0000000+00:00","active":1,"verdict":"ok","slots":[],"providerOverview":{},"providers":{"codex":{"observedAt":"2026-10-01T12:00:00.0000000+00:00","recommendedSlot":"a","defaultMeter":"codex","slots":[{"id":"a","label":"Work","status":"ok","observedAt":"2026-10-01T12:00:00.0000000+00:00"}]}}}"#,
+            "",
+        )
+        .ok()
+        .unwrap();
+        let codex_line = |codex: &str| {
+            let policy = parse(&format!(r#"{{"schemaVersion":2,"mode":"monitor","prefer":[1],"codex":{codex}}}"#), "").ok().unwrap();
+            let lines = format_status(&status, &policy, &directory, now).ok().unwrap();
+            lines.into_iter().filter(|line| line.starts_with("Codex")).collect::<Vec<String>>()
+        };
+        assert_eq!(codex_line(r#"{"slots":[],"prefer":[],"defaultMeter":"codex"}"#), ["Codex: no accounts."]);
+        // With an account it is in use, and what was read of it is shown, however old.
+        let shown = codex_line(r#"{"slots":[{"id":"a","home":"h","label":"Work"}],"prefer":["a"],"defaultMeter":"codex"}"#);
+        assert!(shown[0].starts_with("Codex: next launch"), "{shown:?}");
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]

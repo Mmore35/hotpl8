@@ -58,6 +58,7 @@ capacity profile of the other provider | answer bf548b7ff340839b | answer 8fa761
 no capacity settings | answer 4e305ff70b0ecda1 | answer f330f0329910521d | answer 5ad8e106b805671f | answer 28a73c4caf2734ba
 disabled accounts | answer e5a81c09b6143db9 | answer 43832327a573f607 | answer 71e17dca625024a7 | answer 9ef84b7bb0356d96
 every account disabled | answer f759d5c77d26dee8 | answer 7c3d9b8949702c6e | answer 230cfce0271d7178 | answer 230cfce0271d7178
+every Codex account parked | answer 3b1d0af0ef8b266c | answer cf5ebe0fd1d97672 | answer 8cbb52b25340029e | answer 27f91b02e6581796
 account enrolled but not observed | answer fdadabbe2f49f832 | answer 66a7c7aca91f5d3a | answer a3ad823125cb80b9 | answer c4833f824e29d01f
 display settings and history flags | answer 78c05a9e53e96646 | answer a364a41008025f4f | answer 1d6092ac228073ec | answer f76735ed906de046
 policy version three | answer 1f18e7bdbfb48ace | answer b376ed70220f6b5e | answer 4ff5a120d995cb48 | answer 692771dd98f9cf77

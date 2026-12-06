@@ -186,6 +186,7 @@ Further arguments exist for the tests, and no launcher or script sends them: `--
 | A number written with an exponent is read as the nearest double | Windows PowerShell 5.1 reads about one such number in five thousand one unit in the last place away, and writes about one double in two thousand with fifteen digits where seventeen are needed or the reverse. The reader's text always reads back as the double it wrote. `1e400`, `1e-400`, `5E-324` and `-0e0` are refused |
 | `status` does not stop on a schedule time zone the machine does not know | PowerShell failed the whole command |
 | The clock is read once per request | PowerShell read it at each use, a few milliseconds apart |
+| A provider with no account in the policy is said to have none: `status` prints `Codex: no accounts.`, and the overview gives no collector health for it | PowerShell printed `Codex: not configured or no observation yet.`, and `No accounts enabled; provider readings stale` once the collector's last Codex success aged, though no account was left to collect. A disabled account is still an account, and keeps both |
 | The reader is not stopped after a time limit | It reads a bounded amount and starts nothing |
 | On Windows the plain spellings do not start PowerShell | A profile-free PowerShell start was the larger part of each command. Output sent to a file or a pipe is written in the console's code page with CRLF line ends, as Windows PowerShell wrote it; this is compared byte for byte |
 | Every other command costs one reader start more on Windows | About 0.1 s; see Evidence |
@@ -516,6 +517,7 @@ hotpl8-native route --root <release> --state <directory> [--codex <program>]
 | A state file or a request in a shape HotPl8 never writes is `routing_failed` | PowerShell converted what it could and carried on with the rest |
 | Times in the request stay the text the caller wrote, on every platform | PowerShell 7 turned text that looks like a time into a time and wrote it back in its own form |
 | The time of the stored readings is read only in the form HotPl8 writes it; any other text is `routing_stale` | PowerShell accepted every form its culture could read |
+| A policy with no Codex account is `routing_not_set_up`, and it is not recorded | No `codex` part, or one whose list is empty; a disabled account is still an account. It is answered once the policy is read, before any reading, after the environment. PowerShell went on to the readings, found none fresh and answered `routing_stale`, recorded each time T3 asked, about every five minutes |
 | A request that is wrong is said to be wrong before the caller's environment is looked at | PowerShell looked at the environment first. A caller that has both sees `routing_invalid_request` |
 | A mark of the UTF-8 encoding before the request is passed over | Windows PowerShell writes one when it opens a pipe to a program, which is how `src/codex-route.ps1` passes the request on |
 | `src/codex-route.ps1` with no program to start answers `{"error":"routing_failed"}` and records nothing | There is no rule left in PowerShell to record it with |
