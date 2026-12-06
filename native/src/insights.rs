@@ -488,15 +488,20 @@ mod tests {
         )
         .ok()
         .unwrap();
-        let codex_line = |codex: &str| {
-            let policy = parse(&format!(r#"{{"schemaVersion":2,"mode":"monitor","prefer":[1],"codex":{codex}}}"#), "").ok().unwrap();
+        let said = |name: &str, claude: &str, codex: &str| {
+            let policy = parse(&format!(r#"{{"schemaVersion":2,"mode":"monitor","prefer":{claude},"codex":{codex}}}"#), "").ok().unwrap();
             let lines = format_status(&status, &policy, &directory, now).ok().unwrap();
-            lines.into_iter().filter(|line| line.starts_with("Codex")).collect::<Vec<String>>()
+            lines.into_iter().filter(|line| line.starts_with(name)).collect::<Vec<String>>()
         };
-        assert_eq!(codex_line(r#"{"slots":[],"prefer":[],"defaultMeter":"codex"}"#), ["Codex: no accounts."]);
+        let (none, one) = (r#"{"slots":[],"prefer":[],"defaultMeter":"codex"}"#, r#"{"slots":[{"id":"a","home":"h","label":"Work"}],"prefer":["a"],"defaultMeter":"codex"}"#);
+        assert_eq!(said("Codex", "[1]", none), ["Codex: no accounts."]);
         // With an account it is in use, and what was read of it is shown, however old.
-        let shown = codex_line(r#"{"slots":[{"id":"a","home":"h","label":"Work"}],"prefer":["a"],"defaultMeter":"codex"}"#);
+        let shown = said("Codex", "[1]", one);
         assert!(shown[0].starts_with("Codex: next launch"), "{shown:?}");
+        // The rule is the same for Claude: an empty list is no account.
+        assert_eq!(said("Claude", "[]", one), ["Claude: no accounts."]);
+        let shown = said("Claude", "[1]", one);
+        assert!(shown[0].starts_with("Claude: active slot"), "{shown:?}");
         std::fs::remove_dir_all(&directory).unwrap();
     }
 

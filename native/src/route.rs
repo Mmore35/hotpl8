@@ -15,7 +15,7 @@ use crate::json;
 use crate::observation::{add_observation_capacity, codex_observation};
 use crate::policy::{assert_codex_policy, assert_policy, home_path};
 use crate::ps::*;
-use crate::registry::{configured_provider, provider_in_use};
+use crate::registry::{configured_provider, configured_providers, provider_in_use};
 use crate::request::full_path;
 use crate::sha256;
 use crate::time::Dto;
@@ -168,12 +168,20 @@ pub fn chosen(route: &Route, request: &V) -> R<V> {
     };
     assert_policy(&policy)?;
     // A policy with no Codex account does not use Codex here: there is nothing to choose
-    // from and nothing gone wrong, so no reading is looked at or waited for.
-    if !provider_in_use(&policy, "codex")? {
+    // from and nothing gone wrong, so no reading is looked at or waited for. A Codex part
+    // that is there is checked first, so one HotPl8 never writes is still routing_failed.
+    let mut configured = false;
+    for registration in configured_providers(&policy, false)? {
+        configured |= registration.g("id")?.ceq_s("codex")?;
+    }
+    if !configured {
         return fail("routing_not_set_up");
     }
     let part = configured_provider(&policy, "codex", false)?.g("policy")?;
     assert_codex_policy(&part)?;
+    if !provider_in_use(&policy, "codex")? {
+        return fail("routing_not_set_up");
+    }
     let state = json::read_or_null(&route.directory.join("codex-state.json"));
     let status = json::read_or_null(&route.directory.join("status.json")).g("providers")?.g("codex")?;
     let now = (route.clock)()?;
@@ -1234,9 +1242,10 @@ pub mod tests {
         let lab = Lab::new();
         let unexpected = |_: &str, _: &Asked, _: u64| -> HomeRead { panic!("nothing is read") };
         let operations = [r#""operation":"select""#, r#""operation":"select","intent":"rebind","previousSlot":"a""#, r#""operation":"connect""#, r#""operation":"exec""#, r#""operation":"refresh","previousSlot":"a","accountId":"a""#];
-        // Every account parked: the policy keeps its Codex part with an empty list, and the
+        // Every account parked: the policy keeps its Codex part with empty lists, and the
         // collector stops writing Codex readings, so the last ones age and then go.
         lab.accounts("slots", Vec::<V>::new().into());
+        lab.accounts("prefer", Vec::<V>::new().into());
         lab.collected("ok", 3600, 3600);
         for members in operations {
             assert_eq!(code(lab.tried(&lab.asks(members), &unexpected)), "routing_not_set_up", "{members}");
@@ -1256,6 +1265,19 @@ pub mod tests {
         let answer = lab.route(&unexpected, |route| answered(route, Some(&lab.line(operations[0]))));
         assert_eq!(answer, (r#"{"error":"routing_environment_conflict"}"#.to_string(), false));
         assert_eq!(lab.events().len(), 1);
+    }
+
+    #[test]
+    fn a_codex_part_with_no_account_is_still_checked_first() {
+        let lab = Lab::new();
+        let unexpected = |_: &str, _: &Asked, _: u64| -> HomeRead { panic!("nothing is read") };
+        lab.accounts("slots", Vec::<V>::new().into());
+        lab.accounts("prefer", Vec::<V>::new().into());
+        lab.accounts("bogus", 1.into());
+        let answer = lab.route(&unexpected, |route| answered(route, Some(&lab.line(r#""operation":"select""#))));
+        assert_eq!(answer, (r#"{"error":"routing_failed"}"#.to_string(), false));
+        let events = lab.events();
+        assert!(events.len() == 1 && events[0].contains("routing_failed"), "{events:?}");
     }
 
     #[test]
