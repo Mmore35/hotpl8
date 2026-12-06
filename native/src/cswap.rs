@@ -348,7 +348,9 @@ fn delete(path: &Path) -> std::io::Result<()> {
 ///
 /// `cswap run` belongs to the one process it starts and never moves the account every
 /// other session uses, so it is safe while a hold is in force. `--strict-mcp-config`
-/// keeps the request from starting the user's tool servers. `--require-session` is left
+/// keeps the request from starting the user's tool servers. What follows `--` is handed to
+/// `claude` as it stands, so it opens on the first flag: a `claude` there was the request's
+/// prompt, and every ping until 2026-12 asked a whole turn about it. `--require-session` is left
 /// out on purpose: for the account already in use cswap takes a road that makes no second
 /// copy of the sign-in, and that flag turns the road into a refusal.
 ///
@@ -362,7 +364,7 @@ pub fn slot_ping(cswap: &str, home: &Path, slot: i32, email: &str, root: &Path, 
     let session = session_credential(home, slot, email);
     let stored_before = credential_mark(&stored, true);
     let session_before = credential_mark(&session, false);
-    let words = ["run", &slot.to_string(), "--", "claude", "--model", "haiku", "--strict-mcp-config", "-p", "."];
+    let words = ["run", &slot.to_string(), "--", "--model", "haiku", "--strict-mcp-config", "-p", "."];
     let ok = process::run(cswap, &words, 90_000).is_ok_and(|finished| finished.exit_code == 0);
     let session_after = credential_mark(&session, false);
     let cleared = if !session.exists() {
@@ -583,7 +585,7 @@ mod tests {
         assert!(ping.ok && ping.unrenewed);
         assert!(!session.exists() && stored.exists());
         let runs = std::fs::read_to_string(directory.join("runs")).unwrap();
-        assert_eq!(runs.trim(), "run 2 -- claude --model haiku --strict-mcp-config -p .");
+        assert_eq!(runs.trim(), "run 2 -- --model haiku --strict-mcp-config -p .");
         let mark = format!("{}@10-06 12:00", &sha256::hash("fictional-refresh-token")[..12]);
         let audit = std::fs::read_to_string(directory.join("cred-audit.log")).unwrap();
         assert!(audit.trim_end().ends_with(&format!(" slot 2 kind=warm ok=True enc {mark} -> {mark} prof-before={mark} prof=cleared prof-after={mark}")), "{audit}");
