@@ -51,6 +51,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# delivery/launch.ps1 hands this process its command line through this variable. What it
+# holds (a request, a sign-in code) is not passed on to the programs started from here.
+# Through .NET, not Remove-Item: a cmdlet here loads its module before the reader's hand-over
+# (tests/test-native.ps1 'the hand-over calls no command that would load a module first').
+[Environment]::SetEnvironmentVariable('HOTPL8_LAUNCH_WORDS', $null)
 try {
     # version, status, explain and tray -Once are answered by the compiled reader, their only
     # implementation. A plain request goes there before anything else is loaded. One with other

@@ -173,7 +173,8 @@ function Get-Hotpl8Capabilities([string]$Directory) {
     }
     return [pscustomobject]$report
 }
-# One line in events.jsonl: the time and a code, nothing else. Never a reason to stop.
+# One line in events.jsonl: the time and a code, nothing else (the compiled wake alone adds a
+# short `detail` of HotPl8's own codes). Never a reason to stop.
 function Write-Hotpl8Event([string]$Directory, [string]$Code) {
     try{$null=Invoke-Hotpl8Rule 'event' @{directory=$Directory;code=$Code}}catch{}
 }
