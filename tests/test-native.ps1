@@ -533,6 +533,11 @@ try{
             # Everything else goes to launch.ps1 in the same words.
             $result=Invoke-Typed ($launcher+' refresh -Slot main') $path
             Assert ($result.exitCode -eq 99 -and ((Get-Calls) -join ';') -ceq ('-NoProfile|-ExecutionPolicy|Bypass|-File|'+$script+'|-Entry|hotpl8|refresh|-Slot|main')) ([string]$result.exitCode+' '+((Get-Calls) -join ';'))
+            # Whole words, a word's own double quotes and an empty word among them: Windows
+            # PowerShell 5.1 once handed `agent -RequestJson '{"a":1}'` on as {a:1}.
+            [IO.File]::WriteAllText($log,'')
+            $result=Invoke-Typed ($launcher+' agent -RequestJson "{\"a\":\"b c\"}" -Label "" -Path "C:\x y\\"') $path
+            Assert ($result.exitCode -eq 99 -and ((Get-Calls) -join ';') -ceq ('-NoProfile|-ExecutionPolicy|Bypass|-File|'+$script+'|-Entry|hotpl8|agent|-RequestJson|{"a":"b c"}|-Label||-Path|C:\x y\')) ([string]$result.exitCode+' '+((Get-Calls) -join ';'))
             foreach($name in $names){[Environment]::SetEnvironmentVariable($name,'')}
             # What is out of the ordinary is launch.ps1's to report, in the words it has for it:
             # an update in progress,

@@ -105,7 +105,7 @@ function Get-Hotpl8OnboardingResult($Operation) {
         'canceled'{@('status')}
         default{@('status','cancel')}
     }
-    [pscustomobject]@{operationId=$Operation.id;phase=$Operation.phase;provider=$Operation.provider;message=$Operation.message;humanRequired=($Operation.phase -in @('needs_provider','needs_account_choice','needs_install_authorization','needs_sign_in','awaiting_sign_in','already_connected'));nextActions=@($actions);retryAfterSeconds=$(if($Operation.phase -in @('preparing','verifying','awaiting_sign_in')){2}elseif($Operation.phase -eq 'pending'){60}else{$null});candidates=@($Operation.candidates|Select-Object id,provider,label,enrolled);dependencies=@($Operation.dependencies);handoff=$Operation.handoff;account=$Operation.result;worker=$Operation.worker;updatedAt=$Operation.updatedAt}
+    [pscustomobject]@{operationId=$Operation.id;phase=$Operation.phase;provider=$Operation.provider;message=$Operation.message;humanRequired=($Operation.phase -in @('needs_provider','needs_account_choice','needs_install_authorization','needs_sign_in','awaiting_sign_in','already_connected'));nextActions=@($actions);retryAfterSeconds=$(if($Operation.phase -in @('preparing','verifying','awaiting_sign_in')){2}elseif($Operation.phase -eq 'pending'){60}else{$null});candidates=@($Operation.candidates|Where-Object {-not $_.parked}|Select-Object id,provider,label,enrolled);dependencies=@($Operation.dependencies);handoff=$Operation.handoff;account=$Operation.result;worker=$Operation.worker;updatedAt=$Operation.updatedAt}
 }
 function Initialize-Hotpl8Onboarding([string]$Directory) {
     $null=New-Hotpl8PrivateDirectory $Directory
@@ -143,6 +143,9 @@ function Get-Hotpl8OnboardingDependencies([string]$Provider) {
 }
 function Get-Hotpl8OnboardingCandidates([string]$Directory,[string]$Provider) {
     $policy=Read-Hotpl8Json (Join-Path $Directory 'policy.json')
+    # A parked account is absent from policy, so it would look like a new one. The owner
+    # parked it; only an explicit sign-in brings it back (that path restores its settings).
+    $parked=@(Read-Hotpl8Parked $Directory|Where-Object provider -CEQ $Provider)
     if($Provider -eq 'codex'){
         $rows=@(Get-Hotpl8ProviderAccounts $policy|Where-Object provider -EQ 'codex')
         $part=(Get-Hotpl8ProviderView $null $policy codex).policy.codex
@@ -157,7 +160,8 @@ function Get-Hotpl8OnboardingCandidates([string]$Directory,[string]$Provider) {
                 $read=Read-CodexQuota $full '' (Get-CodexReadBudgetMs) -IdentityOnly
                 if($read.status -ne 'ok' -or -not $read.standardTransport -or ($read.modelProvider -and $read.modelProvider -ne 'openai')){continue}
             }
-            [pscustomobject]@{id=(Get-Hotpl8Hash ('codex|'+$full)).Substring(0,20);provider='codex';label=$(if($slot){$slot[0].label}else{'Existing Codex sign-in'});home=$full;slot=$(if($slot){[string]$slot[0].id}else{''});enrolled=($slot.Count -gt 0);status=$read.status}
+            $isParked=(-not $slot.Count) -and @($parked|Where-Object {$_.home -and [IO.Path]::GetFullPath([string]$_.home) -eq $full}).Count -gt 0
+            [pscustomobject]@{id=(Get-Hotpl8Hash ('codex|'+$full)).Substring(0,20);provider='codex';label=$(if($slot){$slot[0].label}else{'Existing Codex sign-in'});home=$full;slot=$(if($slot){[string]$slot[0].id}else{''});enrolled=($slot.Count -gt 0);parked=$isParked;status=$read.status}
         }
     }elseif($Provider -eq 'claude'){
         $exe=Resolve-CswapExecutable ''
@@ -169,7 +173,12 @@ function Get-Hotpl8OnboardingCandidates([string]$Directory,[string]$Provider) {
             $part=(Get-Hotpl8ProviderView $null $policy claude).policy
             foreach($a in @($inventory.accounts)){
                 if($a.number -notmatch '^[1-9][0-9]{0,3}$' -or $a.accountType -eq 'api_key'){continue}
-                [pscustomobject]@{id=('claude-'+$a.number);provider='claude';label=$(if($a.alias){ConvertTo-Hotpl8SafeText $a.alias}else{'Claude account '+$a.number});home='';slot=[string]$a.number;enrolled=([int]$a.number -in @($part.prefer));status=[string]$a.usageStatus}
+                $enrolled=([int]$a.number -in @($part.prefer))
+                # Same binding parking records: account plus organization. A slot cswap has
+                # since given to a different account is not the parked one.
+                $identity=if($a.email){Get-Hotpl8Hash ([string]$a.email+'|'+[string]$a.organizationUuid)}else{$null}
+                $isParked=(-not $enrolled) -and @($parked|Where-Object {($_.slot -ceq [string]$a.number -and -not ($_.identity -and $identity -and $_.identity -cne $identity)) -or ($_.identity -and $_.identity -ceq $identity)}).Count -gt 0
+                [pscustomobject]@{id=('claude-'+$a.number);provider='claude';label=$(if($a.alias){ConvertTo-Hotpl8SafeText $a.alias}else{'Claude account '+$a.number});home='';slot=[string]$a.number;enrolled=$enrolled;parked=$isParked;status=[string]$a.usageStatus}
             }
         }
     }
@@ -258,7 +267,7 @@ function Invoke-Hotpl8Onboarding([string]$Directory,[string]$Action='begin',[str
             switch($Action){
                 'choose_provider'{if(-not $Provider){throw 'Provider is required.'};$op.action='discover'}
                 'choose_account'{
-                    $matches=@($op.candidates|Where-Object id -CEQ $CandidateId)
+                    $matches=@($op.candidates|Where-Object {$_.id -ceq $CandidateId -and -not $_.parked})
                     if($matches.Count -ne 1){throw 'Choose an account from this operation.'}
                     $op.selected=$matches[0];$op.action='enroll'
                 }
@@ -296,7 +305,7 @@ function Invoke-Hotpl8OnboardingWorker([string]$Directory,[string]$Id) {
             # Discovery is allowed to resolve intent only from usable, unenrolled accounts.
             $found=@()
             foreach($provider in @('claude','codex')){
-                if(@(Get-Hotpl8OnboardingDependencies $provider).Count -eq 0){$found+=@(Get-Hotpl8OnboardingCandidates $Directory $provider|Where-Object {-not $_.enrolled -and $_.status -eq 'ok'})}
+                if(@(Get-Hotpl8OnboardingDependencies $provider).Count -eq 0){$found+=@(Get-Hotpl8OnboardingCandidates $Directory $provider|Where-Object {-not $_.enrolled -and -not $_.parked -and $_.status -eq 'ok'})}
             }
             if($found.Count -eq 1){$op.provider=$found[0].provider;$op.selected=$found[0];$op.action='enroll'}
             else{Set-Hotpl8OnboardingPhase $Directory $op 'needs_provider' 'Which account would you like to connect: Claude or ChatGPT/Codex?';return}
@@ -310,10 +319,12 @@ function Invoke-Hotpl8OnboardingWorker([string]$Directory,[string]$Id) {
         }
         if($op.action -in @('discover','install')){
             $op.candidates=@(Get-Hotpl8OnboardingCandidates $Directory $op.provider)
-            $available=@($op.candidates|Where-Object {-not $_.enrolled})
+            $offered=@($op.candidates|Where-Object {-not $_.parked})
+            $available=@($offered|Where-Object {-not $_.enrolled})
             if($available.Count -eq 1){$op.selected=$available[0];$op.action='enroll'}
             elseif($available.Count -gt 1){Set-Hotpl8OnboardingPhase $Directory $op 'needs_account_choice' 'Choose an existing account, or sign into another.';return}
-            elseif($op.candidates.Count -eq 1 -and -not $op.newAccount){$op.selected=$op.candidates[0];$op.action='enroll'}
+            elseif($offered.Count -eq 1 -and -not $op.newAccount){$op.selected=$offered[0];$op.action='enroll'}
+            # Counted with parked ones: capturing the current sign-in would re-add a parked account.
             elseif(-not $op.newAccount -and $op.provider -eq 'claude' -and $op.candidates.Count -eq 0){
                 $captured=Add-Hotpl8NativeClaudeAccount $Directory $op -Existing
                 if($captured){$op.selected=$captured;$op.action='enroll'}

@@ -1043,7 +1043,7 @@ fn last_reading(e: &V, slot: i32, plans: &V, policy: &V, now: Dto, max_age: f64)
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::files::tests::scratch;
+    use crate::files::tests::{scratch, Scratch};
     use std::cell::Cell;
     use std::path::PathBuf;
 
@@ -1053,7 +1053,7 @@ pub(crate) mod tests {
     /// A cswap that answers `list` from a file beside it, writes every other request down
     /// and fails the kind a marker file names; a state directory; and a home no one has.
     pub(crate) struct Lab {
-        pub(crate) directory: PathBuf,
+        pub(crate) directory: Scratch,
         pub(crate) state: PathBuf,
         pub(crate) home: PathBuf,
         pub(crate) stub: String,

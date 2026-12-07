@@ -48,6 +48,8 @@ pub struct Collected {
     pub success: bool,
     /// Some account has no fresh reading and is not switched off on purpose.
     pub incomplete: bool,
+    /// Each such account and why, as `slot 2: authRequired`, for the event that says so.
+    pub unobserved: Vec<String>,
     /// How long a healthy provider is left before it is read again.
     pub healthy_seconds: i32,
 }
@@ -106,9 +108,26 @@ pub fn registered_collection(registration: &V, reading: &Reading, old: &V) -> R<
             // has answered for an account, what it said is that account's state; a wait
             // here could bring no reading and would hide the next one.
             let answered = filter(&slots.each(), |slot| slot.g("registered")?.t())?.len();
+            let mut unobserved = Vec::new();
+            for slot in slots.each() {
+                if slot.g("fresh")?.t()? || slot.g("pacedUntil")?.t()? || slot.g("status")?.eq_s("disabled")? {
+                    continue;
+                }
+                let status = slot.g("status")?;
+                let why = if !slot.g("registered")?.t()? {
+                    "unregistered"
+                } else {
+                    match status.as_str() {
+                        Some(said) if said != "ok" => own_code(said),
+                        _ => "stale",
+                    }
+                };
+                unobserved.push(format!("slot {}: {why}", slot.g("slot")?.to_int()?));
+            }
             Ok(Collected {
                 success: answered > 0,
                 incomplete: healthy != slots.arr().len(),
+                unobserved,
                 healthy_seconds: driver.g("healthyPollSeconds")?.to_int()?,
                 payload: result.payload,
                 lines: result.lines,
@@ -130,6 +149,15 @@ pub fn registered_collection(registration: &V, reading: &Reading, old: &V) -> R<
             })?;
             let slots = payload.g("slots")?;
             let healthy = filter(&slots.each(), |slot| slot.g("status")?.in_s(&["ok", "disabled"]))?.len();
+            let mut unobserved = Vec::new();
+            for slot in slots.each() {
+                let status = slot.g("status")?;
+                if !status.in_s(&["ok", "disabled"])? {
+                    let id = slot.g("id")?;
+                    let why = status.as_str().map_or("unknown", own_code);
+                    unobserved.push(format!("{}: {why}", own_code(id.as_str().unwrap_or(""))));
+                }
+            }
             let meter = part.g("defaultMeter")?;
             let critical = match meter.as_str() {
                 Some(name) => payload.g("critical")?.gd(name)?,
@@ -142,12 +170,22 @@ pub fn registered_collection(registration: &V, reading: &Reading, old: &V) -> R<
                 action: None,
                 success: healthy > 0,
                 incomplete: healthy != slots.arr().len(),
+                unobserved,
                 healthy_seconds: cadence,
                 payload,
             })
         }
         _ => fail("Unsupported collection driver."),
     }
+}
+
+/// A status or account id as it is written into events.jsonl: a short code of HotPl8's own
+/// shape, or `unknown` for anything else, so no text a provider made up reaches the file.
+fn own_code(text: &str) -> &str {
+    let shaped = text.len() <= 40
+        && text.chars().next().is_some_and(|first| first.is_ascii_alphanumeric())
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if shaped { text } else { "unknown" }
 }
 
 /// One subscription, and the first provider and account it was seen under.
@@ -248,4 +286,19 @@ pub fn registered_failure(registration: &V, previous: &V, reason: &str, failure_
     payload.add_member("hold", V::Null, true)?;
     payload.add_member("claudeError", reason.into(), true)?;
     Ok(payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::own_code;
+
+    #[test]
+    fn only_a_code_of_hotpl8s_own_shape_reaches_an_event() {
+        for code in ["stale", "token_expired", "relogin-required", "authRequired", "2"] {
+            assert_eq!(own_code(code), code);
+        }
+        for said in ["", "_x", "two words", "PRIVATE_CANARY@example.invalid", r"C:\Users\x",&"x".repeat(41)] {
+            assert_eq!(own_code(said), "unknown", "{said}");
+        }
+    }
 }

@@ -49,8 +49,27 @@ do{
         $current=Get-Content -LiteralPath (Join-Path $root 'current.json') -Raw -Encoding UTF8|ConvertFrom-Json
         if($current.sha -notmatch '^[a-f0-9]{40}$' -or $current.release -cne ('releases/'+$current.sha)){throw 'Invalid installed release pointer.'}
         $script=Join-Path (Join-Path $root $current.release) ($Entry+'.ps1')
-        & $exe -NoProfile -ExecutionPolicy Bypass -File $script @Forward
-        $code=$LASTEXITCODE
+        $words=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$script)+@($Forward)
+        if($PSVersionTable.PSEdition -eq 'Desktop'){
+            # Windows PowerShell 5.1 passes `& $exe @Forward` on without escaping a word's own
+            # double quotes, and drops an empty word, so `hotpl8 agent -RequestJson '{"a":1}'`
+            # reached the release as {a:1}. Start the child with each word quoted the way the
+            # C runtime reads it back (src/common.ps1 ConvertTo-NativeArgument; this file stands
+            # alone). Nothing is redirected: the child keeps this console, standard input and
+            # output. PowerShell 7.3+, a Mac's, passes words whole, below.
+            $info=New-Object Diagnostics.ProcessStartInfo
+            $info.FileName=$exe;$info.UseShellExecute=$false
+            $info.Arguments=(@($words|ForEach-Object{
+                $word=[string]$_
+                if($word.Length -gt 0 -and $word -notmatch '[\s"]'){$word}
+                else{'"'+[regex]::Replace([regex]::Replace($word,'(\\*)"','$1$1\"'),'(\\+)$','$1$1')+'"'}
+            }) -join ' ')
+            $child=[Diagnostics.Process]::Start($info)
+            try{$child.WaitForExit();$code=$child.ExitCode}finally{$child.Dispose()}
+        }else{
+            & $exe @words
+            $code=$LASTEXITCODE
+        }
     }finally{if($lease){$lease.Dispose()}}
 }while($code -eq 75 -and $display)
 exit $code

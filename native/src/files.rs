@@ -158,6 +158,12 @@ const NAMED: [&str; 11] = [
 
 /// Write-Hotpl8Event: one line in events.jsonl, which never grows past two files.
 pub fn event(directory: &Path, code: &str, failure: Option<&Stop>) {
+    event_detail(directory, code, failure, None);
+}
+
+/// [`event`] with a `detail` that says which part of the run it was about. The detail is
+/// built by HotPl8 from codes and numbers of its own, never from what a provider said.
+pub fn event_detail(directory: &Path, code: &str, failure: Option<&Stop>, detail: Option<&str>) {
     let path = directory.join("events.jsonl");
     let written = || -> R<()> {
         if std::fs::metadata(&path).is_ok_and(|file| file.len() > 262_144) {
@@ -178,6 +184,9 @@ pub fn event(directory: &Path, code: &str, failure: Option<&Stop>) {
                 record.push(("line", V::I32(line as i32)));
             }
         }
+        if let Some(detail) = detail {
+            record.push(("detail", V::from(detail)));
+        }
         let mut row = json::line(&record)?;
         row.push('\n');
         let Ok(mut file) = OpenOptions::new().append(true).create(true).open(&path) else { return Ok(()) };
@@ -191,11 +200,39 @@ pub fn event(directory: &Path, code: &str, failure: Option<&Stop>) {
 pub mod tests {
     use super::*;
 
-    /// A new directory of this test's own under the system's temporary one.
-    pub fn scratch(name: &str) -> PathBuf {
+    /// A new directory of this test's own under the system's temporary one, removed with
+    /// everything in it when the test lets go of it. A test that fails lets go of it too: its
+    /// panic unwinds through the drop. A plain path left one behind for every failed test and
+    /// for every test that did not remove its own, thousands of them on a machine that runs
+    /// the suite often.
+    pub fn scratch(name: &str) -> Scratch {
         let path = std::env::temp_dir().join(format!("hotpl8-native-{name}-{}", guid()));
         std::fs::create_dir_all(&path).unwrap();
-        path
+        Scratch(path)
+    }
+
+    /// The directory [`scratch`] made. It reads as the path it holds.
+    pub struct Scratch(PathBuf);
+
+    impl std::ops::Deref for Scratch {
+        type Target = PathBuf;
+        fn deref(&self) -> &PathBuf {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for Scratch {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            // A test that removed it already, or a file another process still holds open, is
+            // no reason to fail the test after the fact.
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
     /// What a test asks of a lock it has just let go, asked until it is answered. Off
@@ -259,6 +296,25 @@ pub mod tests {
         assert!(lock(&path).is_ok());
         assert!(matches!(lock(&directory.join("none").join("x.lock")), Err(Unlocked::Refused)));
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_scratch_directory_goes_with_its_test_even_one_that_fails() {
+        let kept = scratch("kept");
+        std::fs::write(kept.join("file"), "x").unwrap();
+        let path = kept.to_path_buf();
+        drop(kept);
+        assert!(!path.exists());
+        // A failing test unwinds; the panic is this test's own and is caught here.
+        let seen = std::sync::Mutex::new(PathBuf::new());
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let directory = scratch("failed");
+            std::fs::create_dir_all(directory.join("inner")).unwrap();
+            *seen.lock().unwrap() = directory.to_path_buf();
+            panic!("a test that fails, on purpose");
+        }));
+        let path = seen.into_inner().unwrap();
+        assert!(failed.is_err() && !path.as_os_str().is_empty() && !path.exists(), "{}", path.display());
     }
 
     #[test]

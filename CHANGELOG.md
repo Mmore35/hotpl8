@@ -79,6 +79,14 @@
 - Discover providers through validated shipped-driver definitions across enrollment, collection and cached consumers. Add explicit schema-v3 migration while preserving legacy policy behavior and rejecting incompatible rollback readers before activation.
 - Add gradual T3 transition: manage ordinary Codex alongside the functional legacy alias, with settings locks, recovery journals and separate removal receipts. Existing conversation data is unchanged.
 - Qualify the real policy/broker/bridge/native rollover chain with synthetic HTTP and WebSocket accounts on Codex CLI 0.155.1. Real billing and long-running refresh qualification remain separate.
+- `hotpl8 agent` reads a request piped to it, as [the agent interface](docs/agent-api.md) says, in place of answering `invalid_json`. `-RequestJson` still wins when both are given.
+- An installation in main delivery on Windows passes each word on to the release whole. Windows PowerShell 5.1 had dropped a word's own double quotes and any empty word, so `hotpl8 agent -RequestJson '{"a":1}'` arrived as `{a:1}`. Enrollment copied `launch.ps1` once, so each activation now brings it to the release's text.
+- [The agent interface](docs/agent-api.md) now lists the `onboarding` operation and its refusals, and says what `capabilities`, `pause.release`, readiness and the MCP server answer today. `agent-api.schema.json` admits `submit_code` and its `code`.
+- Onboarding no longer reuses or offers an account the owner parked, and no longer re-adds one by capturing the current Claude sign-in. An explicit `sign_in` with it still brings it back with its settings.
+- A wake that could not read an account records which one and why in its `claude_observation_unavailable` or `codex_observation_unavailable` event, as `detail` (`slot 2: authRequired`). Only HotPl8's own short codes are written there.
+- The T3 bridge removes records left by bridges that ended without their own clean-up (those untouched for ten minutes) when it starts, so its `processes` folder no longer grows without end.
+- The compiled reader's tests remove the temporary folders they make, also when a test fails; each run had left hundreds behind.
+- A Mac wake test no longer fails when another test's starting program briefly holds the wake lock. `tests/test-t3-routing.ps1` reports the same number of checks on every run.
 
 ## Unreleased — local agent interface
 

@@ -33,17 +33,18 @@ The envelope is stable v1. Exit 0 means the request succeeded, which includes a 
 |---|---|---|
 | `status`, `explain` | `{}` | Current eligibility explanations for registered providers, snapshot time/age and collector completion markers. These two views currently share the same compact projection. |
 | `doctor` | `{}` | Policy validity, CLI presence, cached snapshot freshness and collector lock state; works before setup. |
-| `capabilities` | `{}` | Doctor fields plus the connection's available operations, pause permission and cached-read limitations. |
+| `capabilities` | `{}` | Doctor fields plus `operations` (those enabled for this connection), `pauseWrites`, `onboardingWrites`, `observationMode` (`cached`) and `readinessScope` (`eligibility-only`). |
 | `accounts` | `{}` | Enrolled slot IDs, provider, disabled and reserve flags. No labels or account paths. |
 | `readiness` | `provider: REGISTERED_ID`; optional `model` | One provider's current cached eligibility and blockers. Codex model names do not affect account readiness; Claude model overrides are unsupported. |
 | `pause.acquire` | `leaseId`, `owner`, `minutes` | Lease capability, original expiry, active and released flags. |
-| `pause.release` | `leaseId` | That lease's expiry, active=false and released=true. |
+| `pause.release` | `leaseId` | The lease ID, its original expiry (null if it was never acquired), active=false and released=true. |
+| `onboarding` | `action`; `operationId` (required except on `begin`); optional `provider`, `candidateId`, `newAccount`, `allowInstall`, `deviceCode`; `code` with `submit_code` only | The operation's `operationId`, `phase`, `provider`, `message`, `humanRequired`, `nextActions`, `retryAfterSeconds`, `candidates`, `dependencies`, `handoff`, `account`, `worker` and `updatedAt`. See [Connect an account](#connect-an-account). |
 
 ### Reading readiness correctly
 
 - `eligible` describes the selected account under the current cached policy decision. `selectedSlot` may be null even when an alternative has quota. Inspect `accounts[].eligible`, `proposedSlot`, `requiresSelection`, `selectionHeld` and `switchingPermitted` to understand why.
 - Claude has `activeSlot` and `proposedSlot`: paused, held or monitor-only automation cannot claim a switch occurred. A proposal never moves an existing session. `requiresSelection` identifies a proposed change.
-- Codex scope is `next-launch`. `meter` is the configured account `defaultMeter`, independent of the optional model. Eligibility does not establish model entitlement; native Codex validates that at execution.
+- Codex scope is `next-launch`. `meter` is the Codex policy's `defaultMeter` (`codex` when unset), independent of the optional model. Eligibility does not establish model entitlement; native Codex validates that at execution.
 - Each account includes `observedAt`, `ageSeconds`, quota windows, a reason code and reserve status. A Claude account with no five-hour limit has no `300` window, and its readiness rests on the weekly one. Stale, future-dated, duplicate, malformed, removed and disabled observations cannot authorize selection. Normal and critical selection reuse production functions. Configured Claude model scopes remain constraints.
 - `automationPaused` is independent from quota eligibility. Pauses stop HotPl8 automatic actions, not running work or explicit native launches. `requiresNativeValidation` is always true: launch still owns native account and configuration validation.
 - `nextObservedResetAt` is the earliest future reset among projected windows, not an assurance of refill or readiness at that time. `computedAt` is the response clock, never the quota observation time. No API field promises remaining tokens, task completion, time-to-completion or reserved provider quota.
@@ -56,9 +57,11 @@ The envelope is stable v1. Exit 0 means the request succeeded, which includes a 
 |---|---|
 | `invalid_json`, `invalid_request`, `invalid_arguments`, `request_too_large` | Correct the request. |
 | `unsupported_version`, `unknown_operation` | Use documented v1 operations. |
-| `policy_invalid`, `snapshot_missing`, `snapshot_invalid` | Inspect/setup/refresh through the existing local CLI; a read does not repair state. |
+| `policy_invalid`, `snapshot_missing`, `snapshot_invalid` | Inspect/setup/refresh through the existing local CLI; a read does not repair state. Pause writes also need a valid policy. |
 | `model_unknown` | This provider does not support a model override in readiness (currently Claude). Omit the override. |
-| `permission_denied` | This MCP process did not enable pause writes. |
+| `permission_denied` | Onboarding `install` was sent without `allowInstall: true`; resend it once the host has approved installation. (Over MCP, a tool not enabled at startup is not listed, and calling it is a JSON-RPC `-32602` error.) |
+| `operation_not_found` | That onboarding `operationId` does not exist in this installation; `begin` a new operation. |
+| `operation_conflict` | The `operationId` belongs to a different request, the action is not available at the current phase, or the provider was changed. Send `status` and follow `nextActions`. |
 | `lease_conflict` | Lease ID is already associated with different parameters or was released before acquisition. |
 | `lease_state_invalid` | Lease state cannot be trusted. Automation stays paused; inspect it locally. |
 | `collector_busy`, `state_write_failed`, `lease_capacity` | Retry the same request later. Do not delete the collector lock. |
@@ -66,7 +69,7 @@ The envelope is stable v1. Exit 0 means the request succeeded, which includes a 
 
 ## Cooperative pauses
 
-Generate and persist an unpredictable UUID before acquiring a pause. Keep its ID private to the calling job. `owner` is a nonblank printable label of at most 80 characters; it is attribution, not an authentication mechanism. Lease duration is 1–1440 whole minutes.
+Generate and persist an unpredictable UUID before acquiring a pause. Keep its ID private to the calling job. `owner` is a 1–80 character label with no ASCII control characters; it is attribution, not an authentication mechanism. Lease duration is 1–1440 whole minutes.
 
 ```json
 {"apiVersion":1,"operation":"pause.acquire","arguments":{"leaseId":"c6b9445c-523b-4c39-b314-f105591f5895","owner":"review-job","minutes":60}}
@@ -91,7 +94,7 @@ Upgrade every collector and pause writer using a state directory before enabling
 Start with `hotpl8 mcp`. This advertises two tools:
 
 - `hotpl8_inspect`: choose `status`, `explain`, `capabilities`, `doctor` or `accounts`.
-- `hotpl8_readiness`: choose provider and optional verified Codex model.
+- `hotpl8_readiness`: choose a provider. The optional `model` is accepted for Codex but does not change account selection; for Claude it returns `model_unknown`.
 
 Starting with `hotpl8 mcp -AllowAgentPause` also advertises and permits `hotpl8_pause_acquire` and `hotpl8_pause_release`. Tool annotations describe behavior; the startup allowlist enforces this choice. The JSON CLI is a deliberate local command and permits lease requests.
 
@@ -110,7 +113,7 @@ Example MCP configuration (replace the fictional absolute application/state path
 
 Add `-AllowAgentPause` to `args` only when that client should acquire/release automation pauses. HotPl8 does not modify client configuration or start a second collector. A persistent MCP process rereads state for each call.
 
-The server implements MCP 2025-11-25 and 2025-06-18 initialization, `notifications/initialized`, `ping`, `tools/list` and `tools/call`. A client must finish initialization before calling tools. Responses carry the v1 envelope in `structuredContent` and matching JSON text; failures set `isError`. Invalid JSON-RPC requests use protocol errors. Notifications have no response. Lines are bounded to 64 KiB, UTF-8 and newline-delimited; malformed lines are rejected independently, and EOF closes the process. No HTTP listener, resources, prompts, tasks or subscriptions are advertised.
+The server implements MCP 2025-11-25 and 2025-06-18 initialization, `notifications/initialized`, `ping`, `tools/list` and `tools/call`. A client must finish initialization before `tools/list` or `tools/call`; `ping` works at any time. An unrecognized protocol version is answered with 2025-11-25. Responses carry the v1 envelope in `structuredContent` and matching JSON text; failures set `isError`. Invalid JSON-RPC requests use protocol errors. Notifications have no response. Lines are bounded to 64 KiB, UTF-8 and newline-delimited; an oversized or non-UTF-8 line gets a `-32700` parse error, malformed lines are rejected independently, and EOF closes the process. No HTTP listener, resources, prompts, tasks or subscriptions are advertised.
 
 The interface does not expose native credentials, arbitrary shell execution, provider prompts, account-policy writes, refresh, job launch or event subscriptions. Use the existing deliberate commands for those supported operations. [Architecture](architecture.md), [operations](operations.md), [privacy](../PRIVACY.md).
 
@@ -138,7 +141,7 @@ For an existing installation, submit:
 {"apiVersion":1,"operation":"onboarding","arguments":{"action":"begin","provider":"codex","newAccount":true,"allowInstall":true}}
 ```
 
-`newAccount` means add another account. Omit it for initial setup. A single unenrolled native account is reused; several candidates require a choice. The operation returns promptly, while a worker performs native work. Retain `data.operationId` and poll at `data.retryAfterSeconds`:
+`newAccount` means add another account. Omit it for initial setup. A single unenrolled native account is reused; several candidates require a choice. An account the owner parked is never reused or offered as a candidate; `sign_in` with it brings it back with its settings. The operation returns promptly, while a worker performs native work. Retain `data.operationId` and poll at `data.retryAfterSeconds`:
 
 ```json
 {"apiVersion":1,"operation":"onboarding","arguments":{"action":"status","operationId":"0123456789abcdef0123456789abcdef"}}

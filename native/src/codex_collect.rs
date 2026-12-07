@@ -447,7 +447,7 @@ pub fn collect(c: &Collection) -> R<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::files::tests::scratch;
+    use crate::files::tests::{scratch, Scratch};
     use std::cell::{Cell, RefCell};
     use std::path::PathBuf;
 
@@ -481,7 +481,7 @@ mod tests {
     /// test says what a read answers. Time passes only as a test says, `clock` being the
     /// hour it is and `spent` the milliseconds the collection has used.
     struct Lab {
-        directory: PathBuf,
+        directory: Scratch,
         clock: Cell<Dto>,
         spent: Cell<i64>,
         pauses: Cell<u32>,

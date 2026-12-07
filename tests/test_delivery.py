@@ -228,11 +228,24 @@ export async function main(config, args) {
                "-ReleaseDirectory", self.root / self.previous["release"], "-StateDirectory", self.state])
         settings_before = self.settings_path.read_bytes()
         launcher_before = d.digest(self.launcher)
+        # Enrollment copied launch.ps1 once; activation brings an older copy to the release's.
+        (self.root / "launch.ps1").write_text("# launch.ps1 from an earlier release\n")
+        # Records of bridges ended by force: a starting bridge removes those untouched for
+        # ten minutes and leaves a fresh one, whose bridge may still be running.
+        records = self.t3 / "processes"
+        records.mkdir(exist_ok=True)
+        for name in ("4000001.json", "4000002.json.tmp", "4000003.json"):
+            (records / name).write_text("{}")
+        for name in ("4000001.json", "4000002.json.tmp"):
+            os.utime(records / name, (time.time() - 3600, time.time() - 3600))
         proc = subprocess.Popen([self.launcher, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             self.assertEqual(proc.stdout.readline().decode().strip(), A)
+            self.assertEqual(sorted(p.name for p in records.glob("4*")), ["4000003.json"])
             self.assertEqual(d.update(self.root, self.github)["state"], "current")
             self.assertEqual(self.t3_probe(), B)
+            self.assertEqual((self.root / "launch.ps1").read_bytes(), (self.root / "releases" / B / "delivery/launch.ps1").read_bytes())
+            self.assertEqual(list(self.root.glob("launch.ps1.*.new")), [])
             proc.stdin.write(b"still working\n"); proc.stdin.flush()
             self.assertEqual(proc.stdout.readline().decode().strip(), A)
             components = json.loads(d.invoke_adapter(self.config, self.root / "releases" / B, "components", self.root))
