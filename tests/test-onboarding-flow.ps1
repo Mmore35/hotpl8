@@ -122,6 +122,30 @@ try{
         Assert (($parked -join ',') -eq '2,3,6') ('parked: '+($parked -join ','))
         Assert (@($found|Where-Object {$_.slot -eq '1' -and $_.enrolled -and -not $_.parked}).Count -eq 1)
     }
+    Check 'a parked Codex account is its folder and its identity, not a folder another account signed into' {
+        $where=Join-Path $lab parkedcodex;[void][IO.Directory]::CreateDirectory($where)
+        $policy=Read-Hotpl8Json (Join-Path $root 'policy.example.json')
+        Write-Hotpl8Text (Join-Path $where 'policy.json') ($policy|ConvertTo-Json -Depth 24)
+        $named=Join-Path $where 'named';$plain=Join-Path $where 'home';$gone=Join-Path $where 'gone'
+        foreach($folder in $named,(Join-Path $plain '.codex')){[void][IO.Directory]::CreateDirectory($folder)}
+        Write-Hotpl8Text (Join-Path $where 'parked.json') (([pscustomobject]@{schemaVersion=1;accounts=@(
+            [pscustomobject]@{provider='codex';slot='a';home=$named;identity=(Get-Hotpl8Hash 'parked-a')},
+            [pscustomobject]@{provider='codex';slot='b';home=$gone;identity=(Get-Hotpl8Hash 'parked-b')})})|ConvertTo-Json -Depth 6)
+        # Dynamic scope: the real candidate reader resolves these fixtures from this block.
+        function Get-Hotpl8UserHome {$plain}
+        function Read-CodexQuota([string]$AccountHome) {[pscustomobject]@{status='ok';standardTransport=$true;identityKey=(Get-Hotpl8Hash $script:signedIn[$AccountHome])}}
+        $prior=$env:CODEX_HOME;$env:CODEX_HOME=$named
+        try{
+            # Another account signed into the parked folder; the parked one signed in at ~/.codex.
+            $script:signedIn=@{$named='other';(Join-Path $plain '.codex')='parked-b'}
+            $found=@(& $script:realCandidates $where codex)
+            Assert ((@($found|Where-Object parked|ForEach-Object home) -join ',') -eq (Join-Path $plain '.codex')) ('parked: '+(@($found|ForEach-Object {$_.home+'='+$_.parked}) -join ','))
+            # The parked account still in its own folder.
+            $script:signedIn=@{$named='parked-a';(Join-Path $plain '.codex')='other'}
+            $found=@(& $script:realCandidates $where codex)
+            Assert ((@($found|Where-Object parked|ForEach-Object home) -join ',') -eq $named) ('parked: '+(@($found|ForEach-Object {$_.home+'='+$_.parked}) -join ','))
+        }finally{$env:CODEX_HOME=$prior}
+    }
     Check 'missing dependencies require a single explicit install authorization' {
         $r=BeginFixture dependency;$script:missing=$true;$before=$script:installs;$r=RunFixture $r
         Assert ($r.phase -eq 'needs_install_authorization' -and $script:installs -eq $before)

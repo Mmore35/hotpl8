@@ -241,7 +241,9 @@ export async function main(config, args) {
         proc = subprocess.Popen([self.launcher, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             self.assertEqual(proc.stdout.readline().decode().strip(), A)
-            self.assertEqual(sorted(p.name for p in records.glob("4*")), ["4000003.json"])
+            # Only the seeded names: the bridge's own record is there too, and its PID can begin with 4.
+            seeded = ("4000001.json", "4000002.json.tmp", "4000003.json")
+            self.assertEqual([name for name in seeded if (records / name).exists()], ["4000003.json"])
             self.assertEqual(d.update(self.root, self.github)["state"], "current")
             self.assertEqual(self.t3_probe(), B)
             self.assertEqual((self.root / "launch.ps1").read_bytes(), (self.root / "releases" / B / "delivery/launch.ps1").read_bytes())

@@ -160,7 +160,10 @@ function Get-Hotpl8OnboardingCandidates([string]$Directory,[string]$Provider) {
                 $read=Read-CodexQuota $full '' (Get-CodexReadBudgetMs) -IdentityOnly
                 if($read.status -ne 'ok' -or -not $read.standardTransport -or ($read.modelProvider -and $read.modelProvider -ne 'openai')){continue}
             }
-            $isParked=(-not $slot.Count) -and @($parked|Where-Object {$_.home -and [IO.Path]::GetFullPath([string]$_.home) -eq $full}).Count -gt 0
+            # The same rule as Claude's below: a folder another account has since signed into is
+            # not the parked one, and the parked account signed in elsewhere still is.
+            $identity=[string]$read.identityKey
+            $isParked=(-not $slot.Count) -and @($parked|Where-Object {($_.home -and [IO.Path]::GetFullPath([string]$_.home) -eq $full -and -not ($_.identity -and $identity -and $_.identity -cne $identity)) -or ($_.identity -and $_.identity -ceq $identity)}).Count -gt 0
             [pscustomobject]@{id=(Get-Hotpl8Hash ('codex|'+$full)).Substring(0,20);provider='codex';label=$(if($slot){$slot[0].label}else{'Existing Codex sign-in'});home=$full;slot=$(if($slot){[string]$slot[0].id}else{''});enrolled=($slot.Count -gt 0);parked=$isParked;status=$read.status}
         }
     }elseif($Provider -eq 'claude'){
