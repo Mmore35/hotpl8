@@ -174,6 +174,7 @@
     "delivery/live_preview.py",
     "delivery/live-preview.ps1",
     "delivery/observe.ps1",
+    "delivery/observe-ticks.ps1",
     "docs/observe-scenarios.md",
     "tests/test-observe.ps1",
     "tests/test_live_preview.py",
