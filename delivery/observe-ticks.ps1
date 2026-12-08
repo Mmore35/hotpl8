@@ -101,7 +101,7 @@ function Invoke-ObserveTick([string]$Reader, [string]$Root, [string]$State, [str
 }
 
 # What two sides that woke together, each in its own lab, cannot agree on, hidden so they
-# compare: ISO times as <time>, generated ids as <id>, ages under a minute (`read 4s ago`,
+# compare: ISO times as <time>, generated ids as <id>, every count of seconds up to 99 (`read 4s ago`,
 # `FROZEN · 4s`) as <s>, a forecast in seconds (`secondsToLimit`, which moves a second or two
 # with the milliseconds between the wakes) as <forecast>, a stream key (a digest of the state
 # folder's path) as <stream>, and the revision a build records of itself (a candidate built by

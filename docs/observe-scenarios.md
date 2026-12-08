@@ -184,11 +184,12 @@ What keeps it a look and nothing more:
   the last wake.
 
 The two sides still run milliseconds apart, each in its own lab, so in every capture of a
-scenario with ticks ISO times read `<time>`, generated ids `<id>`, ages under a minute
-(`read 4s ago`) `<s>`, `secondsToLimit` `<forecast>` (it moves a second or two with those
+scenario with ticks ISO times read `<time>`, generated ids `<id>`, every count of seconds up to
+99 (`read 4s ago`, and `checks 30s` too) `<s>`, `secondsToLimit` `<forecast>` (it moves a second or two with those
 milliseconds) and `streamKey` `<stream>` (a digest of the state folder's path); the revision
 a build records of itself is left out, as a candidate built by CI records none. Check a time
-by what is drawn from it: `RESET`, `paced`, a proposal, `~144h to limit`.
+by what is drawn from it: `RESET`, `paced`, a proposal, `~144h to limit`; a poll interval by
+`pollSeconds` in `status-json`.
 
 Some collector changes cannot be expressed this way, and a scenario should say so in its
 `reason` instead of passing a check that shows nothing: anything that needs a real switch

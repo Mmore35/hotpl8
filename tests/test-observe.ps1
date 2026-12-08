@@ -282,7 +282,9 @@ try{
         $good=@{count=2;cswap=$cswap}
         foreach($plan in @(@{claim='x';change='none';reason='x';ticks=$good;steps=@(@{name='ticks';at='0'})},
                 @{claim='x';ticks=$good;checks=@(@{step='ticks';capture='tick3-status';json='a';candidate='1';baseline='2'})},
-                @{claim='x';ticks=$good;checks=@(@{step='ticks';capture='status';text='a';candidate=$true;baseline=$false})})){
+                @{claim='x';ticks=$good;checks=@(@{step='ticks';capture='status';text='a';candidate=$true;baseline=$false})},
+                @{claim='x';change='none';reason='x';ticks=$good;patches=@(@{file='status';path='madeUp';value=1})},
+                @{claim='x';change='none';reason='x';ticks=@{count=2;cswap=$cswap;policy=@{mode='monitor'}};patches=@(@{file='policy';path='madeUp';value=1})})){
             $result=Invoke-Observe $plan 'invalid-ticks-step'
             Assert ($result.exitCode -eq 1 -and $result.errors.Contains('Invalid observe scenario')) ([string]$result.exitCode+' '+$result.errors)
         }

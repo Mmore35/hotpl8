@@ -158,6 +158,11 @@ if ($plan.PSObject.Properties['ticks']) {
     $count = if ($null -ne $t.count) { $t.count } else { 2 }
     if (-not ($count -is [int] -or $count -is [long]) -or $count -lt 1 -or $count -gt 5) { Stop-ObserveInvalid 'ticks.count is a whole number from 1 to 5' }
     if (-not ($t.cswap -is [Management.Automation.PSCustomObject])) { Stop-ObserveInvalid 'ticks.cswap is what cswap list --json answers: an object with accounts' }
+    # The steps are drawn from what the ticks wrote, so a status patch would never reach one, and
+    # ticks.policy replaces the fixture's policy whole: refuse what would only look applied.
+    $patched = @($plan.patches | Where-Object { $_ })
+    if (@($patched | Where-Object { $_.file -eq 'status' }).Count) { Stop-ObserveInvalid 'a scenario with ticks draws status from what the ticks wrote: set the cswap answer or a home file, not a status patch' }
+    if ($t.PSObject.Properties['policy'] -and @($patched | Where-Object { $_.file -eq 'policy' }).Count) { Stop-ObserveInvalid 'ticks.policy replaces the policy whole: put the change in it, not in a policy patch' }
     $seeds = @()
     foreach ($seed in @($t.home | Where-Object { $_ })) {
         $path = [string]$seed.path
