@@ -752,7 +752,7 @@ Stage 6 was not done for speed, and a command that asks is no faster: each quest
 - The scheduled start on a Mac was counted from its code path and tested on the Mac job, not timed.
 - A wake starts PowerShell for Claude's continue hook and for closing an account addition, each only when it has work. No stage here moves those two.
 - A running tray starts the program once every five seconds. One long-lived program drawing its own tray would start nothing; no stage here plans that.
-- A live PR preview runs a candidate's dashboard and never its collector. What vouches for a candidate collector is the suites and the comparison under Evidence.
+- A live PR preview runs a candidate's dashboard and never its collector. What vouches for a candidate collector is the suites, the comparison under Evidence and, for a scenario with `ticks`, an observed run, which wakes it observe-only in a lab against a stub cswap ([ticks](../observe-scenarios.md#a-collector-change-ticks)).
 - Every command the reader does not answer costs one reader start more on Windows, about 0.1 s on the measuring machine.
 - A session still running from a launcher that is then removed ends with `The batch file cannot be found.` and status 1. See [the launcher](../install.md#the-launcher).
 - macOS on Intel is built but only Apple silicon is exercised in CI. Linux is built and tested only by whoever runs a checkout there.

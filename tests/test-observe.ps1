@@ -33,6 +33,7 @@ public class ObserveFake {
    if (i > 0) config[line.Substring(0, i)] = line.Substring(i + 1);
   }
   var surface = args.Length > 0 ? args[0] : "";
+  if (surface == "collect") return Collect(here, config, args);
   string now = "", root = "", state = "", v;
   var json = surface == "tray";
   for (var i = 1; i < args.Length; i++) {
@@ -52,6 +53,31 @@ public class ObserveFake {
    : surface + ": " + say + (late.Length > 0 ? "\n" + late : "") + "\nreleased from " + root + "\nstate " + state + "\n";
   var bytes = new UTF8Encoding(false).GetBytes(text);
   using (var stdout = Console.OpenStandardOutput()) stdout.Write(bytes, 0, bytes.Length);
+  return 0;
+ }
+ // A collector tick: it logs what it was given beside itself, asks cswap to list (and, with
+ // ask=, for something more), and leaves status, collector and one event in the state.
+ static int Collect(string here, Dictionary<string, string> config, string[] args) {
+  string state = "", cswap = "", v;
+  var log = new StringBuilder("tick\n");
+  for (var i = 1; i < args.Length; i++) {
+   log.Append("arg ").Append(args[i]).Append("\n");
+   if (args[i] == "--state" && i + 1 < args.Length) state = args[i + 1];
+   if (args[i] == "--cswap" && i + 1 < args.Length) cswap = args[i + 1];
+  }
+  foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables()) log.Append("env ").Append(e.Key).Append("=").Append(e.Value).Append("\n");
+  File.AppendAllText(Path.Combine(here, "collect.log"), log.ToString());
+  var asks = new List<string> { "list --json" };
+  if (config.TryGetValue("ask", out v)) asks.Add(v);
+  foreach (var ask in asks) {
+   var info = new System.Diagnostics.ProcessStartInfo(cswap, ask) { UseShellExecute = false, RedirectStandardOutput = true };
+   using (var p = System.Diagnostics.Process.Start(info)) { p.StandardOutput.ReadToEnd(); p.WaitForExit(); }
+  }
+  var say = config.TryGetValue("say", out v) ? v : "";
+  File.WriteAllText(Path.Combine(state, "status.json"), "{\"say\":\"" + say + "\",\"generated\":\"" + DateTime.UtcNow.ToString("o") + "\"}");
+  File.WriteAllText(Path.Combine(state, "collector.json"), "{\"status\":\"ok\"}");
+  File.AppendAllText(Path.Combine(state, "events.jsonl"), "{\"type\":\"fake_tick\",\"say\":\"" + say + "\"}\n");
+  Console.Out.Write("collected " + say);
   return 0;
  }
 }
@@ -176,6 +202,118 @@ try{
             $result=Invoke-Observe $plans[$i] ('invalid'+$i)
             Assert ($result.exitCode -eq 1 -and -not $result.summary -and $result.errors.Contains('Invalid observe scenario')) ([string]$i+': '+$result.exitCode+' '+$result.errors)
         }
+    }
+
+    # Ticks: each side's own collector runs in the lab. The stand-in's collect logs its
+    # arguments and environment beside itself, so the lockdown is seen from the inside.
+    $seed=@{fetchedAt='@epoch-1200s';nextPollAt='@epoch+600s'}
+    $tickPlan=@{claim='The collector records new words';steps=@(@{name='start';at='0'},@{name='plus25m';at='+25m'})
+        ticks=@{count=2;cswap=@{schemaVersion=1;activeAccountNumber=1;accounts=@(@{number=1;email='one@example.invalid';resetsAt='@now+3h'})}
+            home=@(@{path='.claude-swap-backup/cache/usage.json';value=$seed})}
+        checks=@(@{step='ticks';capture='tick2-status';json='say';candidate='new words';baseline='old words'},
+                 @{step='ticks';capture='cswap-calls';match='^(cswap list --json\n?)+$';candidate=$true;baseline=$true})}
+    Check 'ticks run each side''s collector in a lab that names its own programs and holds nothing of this machine''s' {
+        $candidate=New-Side candidate @{say='new words'} -Source;$baseline=New-Side baseline @{say='old words'}
+        $result=Invoke-Observe $tickPlan 'ticks'
+        Assert ($result.exitCode -eq 0 -and $result.summary.verdict -eq 'PASS') ($result.output+$result.errors+($result.summary|ConvertTo-Json -Depth 6))
+        Assert ($result.summary.ticks.count -eq 2 -and @($result.summary.ticks.captures) -contains 'tick2-events') ($result.summary.ticks|ConvertTo-Json -Depth 4)
+        Assert ([IO.File]::ReadAllText((Join-Path $result.report 'frames/candidate/ticks/tick1-status.json')).Contains('"generated":"<time>"')) 'tick times hidden'
+        Assert ([IO.File]::ReadAllText((Join-Path $result.report 'frames/baseline/ticks/cswap-calls.txt')) -ceq "cswap list --json`ncswap list --json") 'cswap calls'
+        $lines=[IO.File]::ReadAllLines((Join-Path $candidate 'bin/windows/collect.log'))
+        Assert (@($lines|Where-Object{$_ -eq 'tick'}).Count -eq 2) 'two ticks'
+        $labRoot=[IO.Path]::GetFullPath((Join-Path $result.report 'lab'))+'\'
+        $args_=@($lines|Where-Object{$_ -like 'arg *'}|ForEach-Object{$_.Substring(4)})
+        Assert ($args_ -contains '--observe-only') 'observe-only'
+        foreach($name in '--cswap','--codex','--powershell'){
+            $i=[array]::IndexOf($args_,$name)
+            Assert ($i -ge 0 -and [IO.Path]::GetFullPath($args_[$i+1]).StartsWith($labRoot,[StringComparison]::OrdinalIgnoreCase)) ($name+' '+$args_[$i+1])
+        }
+        Assert (-not [IO.File]::Exists($args_[[array]::IndexOf($args_,'--codex')+1]) -and -not [IO.File]::Exists($args_[[array]::IndexOf($args_,'--powershell')+1])) 'codex and powershell name no file'
+        $environment=@{};foreach($line in $lines|Where-Object{$_ -like 'env *'}){$i=$line.IndexOf('=');$environment[$line.Substring(4,$i-4)]=$line.Substring($i+1)}
+        Assert ($environment['PATH'] -eq (Join-Path $env:SystemRoot 'System32')) ('PATH '+$environment['PATH'])
+        foreach($name in 'USERPROFILE','HOME','LOCALAPPDATA','APPDATA','TEMP','TMP','HOTPL8_STATE_DIRECTORY'){
+            Assert ([IO.Path]::GetFullPath($environment[$name]).StartsWith($labRoot,[StringComparison]::OrdinalIgnoreCase)) ($name+' '+$environment[$name])
+        }
+        $allowed='SystemRoot','SystemDrive','windir','OS','PATHEXT','NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE','PATH','ComSpec','USERPROFILE','HOME','LOCALAPPDATA','APPDATA','TEMP','TMP','HOTPL8_STATE_DIRECTORY'
+        Assert (-not @($environment.Keys|Where-Object{$_ -notin $allowed})) ('passed on: '+(@($environment.Keys|Where-Object{$_ -notin $allowed}) -join ','))
+        # The home seed is written with its times resolved: whole seconds, 30 minutes apart.
+        $usage=Get-Content -LiteralPath (Join-Path $result.report 'lab/tick-candidate/home/.claude-swap-backup/cache/usage.json') -Raw|ConvertFrom-Json
+        Assert ($usage.nextPollAt - $usage.fetchedAt -eq 1800) ($usage|ConvertTo-Json)
+        # The two sides wake together: their last ticks stamp the same moment, to within a second.
+        $stamps=foreach($side in 'candidate','baseline'){[datetimeoffset]::Parse((Get-Content -LiteralPath (Join-Path $result.report "lab/tick-$side/state/status.json") -Raw|ConvertFrom-Json).generated)}
+        Assert ([math]::Abs(($stamps[0]-$stamps[1]).TotalSeconds) -lt 1) ('stamps '+($stamps -join ' '))
+        # Swapped, the same ticks fail.
+        $null=New-Side candidate @{say='old words'} -Source;$null=New-Side baseline @{say='new words'}
+        $result=Invoke-Observe $tickPlan 'ticks-swapped'
+        Assert ($result.exitCode -eq 10 -and @($result.summary.reasons) -contains '1 of 2 checks not met') ($result.output+$result.errors)
+    }
+    Check 'a collector that asks cswap for more than a list is a FAIL' {
+        $null=New-Side candidate @{say='new words';ask='switch 2'} -Source;$null=New-Side baseline @{say='old words'}
+        $result=Invoke-Observe $tickPlan 'ticks-switch'
+        Assert ($result.exitCode -eq 10 -and (@($result.summary.problems) -contains 'candidate asked cswap for more than a list: cswap switch 2')) ($result.output+(@($result.summary.problems) -join ';'))
+        Assert (@($result.summary.checks|Where-Object{$_.capture -eq 'cswap-calls' -and -not $_.met}).Count -eq 1) 'the calls check sees it too'
+    }
+    Check 'a tick is refused unless all three programs are named inside the lab' {
+        . (Join-Path $root 'delivery/observe-ticks.ps1')
+        $box=Join-Path $lab 'box'
+        $named=@{cswap=(Join-Path $box 'bin/cswap-stub.cmd');codex=(Join-Path $box 'bin/codex-not-installed.exe');powershell=(Join-Path $box 'bin/powershell-not-installed.exe')}
+        Assert-ObserveTickPrograms ([pscustomobject]$named) $box
+        foreach($case in @(@('cswap',''),@('codex',' '),@('powershell',(Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')),@('cswap',($box+'2\bin\cswap.cmd')),@('codex',(Join-Path $box '..\codex.exe')))){
+            $copy=$named.Clone();$copy[$case[0]]=$case[1];$refused=$null
+            try{Assert-ObserveTickPrograms ([pscustomobject]$copy) $box}catch{$refused=$_.Exception.Message}
+            Assert ($refused -like 'Refused:*') ($case[0]+' = '+$case[1]+' was not refused')
+        }
+        # What the two sides cannot agree on is hidden, and nothing that tells them apart.
+        $sha='0123456789abcdef0123456789abcdef01234567'
+        $raw='{"at":"2026-12-07T10:11:12.345Z","id":"0f8fad5b-d9cb-469f-a165-70867728950e","run":"'+$sha+'","runningSha":"'+$sha+'","secondsToLimit":5586927,"streamKey":"'+('ab'*32)+'","line":"read 4s ago · 45s · 12m"}'
+        $hidden=Hide-ObserveTickNoise $raw
+        Assert ($hidden -ceq '{"at":"<time>","id":"<id>","run":"'+$sha+'","secondsToLimit":"<forecast>","streamKey":"<stream>","line":"read <s> ago · <s> · 12m"}') $hidden
+    }
+    Check 'an unusable ticks scenario is refused before anything runs' {
+        $null=New-Side candidate @{say='same'} -Source;$null=New-Side baseline @{say='same'}
+        $cswap=@{accounts=@()}
+        $bad=@(@{count=0;cswap=$cswap},@{count=6;cswap=$cswap},@{count=2},@{cswap='list'},
+            @{cswap=$cswap;home=@(@{path='../escape.json';value=@{}})},@{cswap=$cswap;home=@(@{path='C:/escape.json';value=@{}})},
+            @{cswap=$cswap;home=@(@{path='both.json';value=@{};text='x'})},@{cswap=$cswap;policy='monitor'})
+        for($i=0;$i -lt $bad.Count;$i++){
+            $result=Invoke-Observe @{claim='x';change='none';reason='x';ticks=$bad[$i]} ('invalid-ticks'+$i)
+            Assert ($result.exitCode -eq 1 -and -not $result.summary -and $result.errors.Contains('Invalid observe scenario')) ([string]$i+': '+$result.exitCode+' '+$result.errors)
+        }
+        $good=@{count=2;cswap=$cswap}
+        foreach($plan in @(@{claim='x';change='none';reason='x';ticks=$good;steps=@(@{name='ticks';at='0'})},
+                @{claim='x';ticks=$good;checks=@(@{step='ticks';capture='tick3-status';json='a';candidate='1';baseline='2'})},
+                @{claim='x';ticks=$good;checks=@(@{step='ticks';capture='status';text='a';candidate=$true;baseline=$false})})){
+            $result=Invoke-Observe $plan 'invalid-ticks-step'
+            Assert ($result.exitCode -eq 1 -and $result.errors.Contains('Invalid observe scenario')) ([string]$result.exitCode+' '+$result.errors)
+        }
+    }
+    Check 'the real collector ticks in the lab and starts nothing of this machine''s' {
+        # This release's own reader on both sides. Recorders named for every program a
+        # collector could find stand first on the caller's PATH: none may run.
+        if(-not [IO.File]::Exists((Join-Path $root $reader))){throw 'no compiled reader in this checkout'}
+        $traps=Join-Path $lab 'traps';[void][IO.Directory]::CreateDirectory($traps)
+        foreach($name in 'cswap','codex','claude','powershell','pwsh','python','py'){
+            [IO.File]::WriteAllText((Join-Path $traps "$name.cmd"),"@echo off`r`n>>`"%~dp0trap.log`" echo $name %*`r`nexit /b 0`r`n",(New-Object Text.ASCIIEncoding))
+        }
+        $real=Join-Path $lab 'real';if(Test-Path -LiteralPath $real){Remove-Item -LiteralPath $real -Recurse -Force}
+        foreach($part in 'src','data','tests/fixtures','bin/windows'){
+            if(Test-Path -LiteralPath (Join-Path $root $part)){[void][IO.Directory]::CreateDirectory((Split-Path (Join-Path $real $part) -Parent));Copy-Item -LiteralPath (Join-Path $root $part) -Destination (Join-Path $real $part) -Recurse}
+        }
+        foreach($side in 'candidate','baseline'){$dir=Join-Path $lab $side;if(Test-Path -LiteralPath $dir){Remove-Item -LiteralPath $dir -Recurse -Force};Copy-Item -LiteralPath $real -Destination $dir -Recurse}
+        $plan=@{claim='Same release on both sides';change='none';reason='One release against itself: the ticks must agree'
+            ticks=@{count=2;policy=@{prefer=@(1);reserve=@();mode='auto';order='prefer';margin5h=25;margin7d=20;hysteresis=10;labels=@{'1'='slot-1'}}
+                cswap=@{schemaVersion=1;activeAccountNumber=1;accounts=@(@{number=1;email='one@example.invalid';usageStatus='ok';usageAgeSeconds=1200
+                    usage=@{fiveHour=@{pct=30;resetsAt='@now+3h'};sevenDay=@{pct=40;resetsAt='@now+4d'}}})}
+                home=@(@{path='.claude-swap-backup/cache/usage.json';value=@{schemaVersion=2;accounts=@{'1'=@{email='one@example.invalid';fetchedAt='@epoch-1200s';nextPollAt='@epoch+600s'}}}})}}
+        $path=$env:PATH
+        try{$env:PATH=$traps+';'+$path;$result=Invoke-Observe $plan 'ticks-real'}finally{$env:PATH=$path}
+        Assert (-not [IO.File]::Exists((Join-Path $traps 'trap.log'))) ('started: '+$(if([IO.File]::Exists((Join-Path $traps 'trap.log'))){[IO.File]::ReadAllText((Join-Path $traps 'trap.log'))}))
+        Assert ($result.exitCode -eq 0 -and @($result.summary.differences).Count -eq 0) ($result.output+$result.errors+($result.summary|ConvertTo-Json -Depth 6))
+        $calls=[IO.File]::ReadAllText((Join-Path $result.report 'frames/candidate/ticks/cswap-calls.txt'))
+        Assert ($calls -match '^(cswap list --json\n?)+$') ('cswap was asked: '+$calls)
+        # The policy said auto; the collector was still only allowed to look.
+        Assert ((Get-Content -LiteralPath (Join-Path $result.report 'lab/tick-candidate/state/policy.json') -Raw|ConvertFrom-Json).mode -eq 'monitor') 'mode forced to monitor'
+        Assert ([IO.File]::ReadAllText((Join-Path $result.report 'frames/candidate/ticks/tick2-collector.json')).Contains('"status"')) 'collector.json written'
     }
 }finally{
     $full=[IO.Path]::GetFullPath($lab)

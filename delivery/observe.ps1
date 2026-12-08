@@ -1,7 +1,8 @@
 # Watch a candidate's compiled reader over simulated time beside its baseline's, and judge
 # the scenario the agent wrote from the PR's claim. Offline, fictional state, no accounts.
 # live_preview.py puts the candidate's reader at its release path under the source, as for
-# the live preview, and finds the baseline release. Nothing but the two readers is started.
+# the live preview, and finds the baseline release. Nothing but the two readers is started,
+# and, for a scenario with `ticks`, each side's own collector in the lab: observe-ticks.ps1.
 # The scenario format, the verdict rule and the exit codes are docs/observe-scenarios.md.
 # Exit: 0 PASS, 10 FAIL, 1 the observation could not be made (an invalid scenario).
 param([Parameter(Mandatory=$true)][string]$Candidate,
@@ -19,6 +20,8 @@ $reportRoot = [IO.Path]::GetFullPath($Report)
 # The fixture is the candidate's: a PR that changes the fixture changes both sides' input.
 . (Join-Path $candidateRoot 'src/common.ps1')
 . (Join-Path $candidateRoot 'tests/fixtures/screenshots.ps1')
+# The tick runner is this release's, not the candidate's: it is what keeps the collector in the lab.
+. (Join-Path $PSScriptRoot 'observe-ticks.ps1')
 
 $utf8 = New-Object Text.UTF8Encoding($false)
 function Write-ObserveFile([string]$Path, [string]$Text) {
@@ -144,14 +147,51 @@ foreach ($patch in @($plan.patches | Where-Object { $_ })) {
     $remove = $patch.PSObject.Properties['remove'] -and [bool]$patch.remove
     Set-ObserveMember $node $keys[-1] $(if ($remove) { $null } else { Resolve-ObserveValue $patch.value $fixtureNow }) $remove
 }
+# Collector ticks: each side's own collector wakes `count` times, back to back, on the real
+# clock, against a stub cswap that answers `list` with `cswap` and files seeded in the lab
+# home, both sides at once; the steps are then drawn from what the ticks wrote, as offsets
+# from when the ticks began.
+$ticks = $null
+if ($plan.PSObject.Properties['ticks']) {
+    $t = $plan.ticks
+    if (-not ($t -is [Management.Automation.PSCustomObject])) { Stop-ObserveInvalid 'ticks is an object with cswap, and optionally count, home and policy' }
+    $count = if ($null -ne $t.count) { $t.count } else { 2 }
+    if (-not ($count -is [int] -or $count -is [long]) -or $count -lt 1 -or $count -gt 5) { Stop-ObserveInvalid 'ticks.count is a whole number from 1 to 5' }
+    if (-not ($t.cswap -is [Management.Automation.PSCustomObject])) { Stop-ObserveInvalid 'ticks.cswap is what cswap list --json answers: an object with accounts' }
+    $seeds = @()
+    foreach ($seed in @($t.home | Where-Object { $_ })) {
+        $path = [string]$seed.path
+        if (-not $path -or [IO.Path]::IsPathRooted($path) -or $path -match '(^|[\\/])\.\.([\\/]|$)' -or $path -match ':') { Stop-ObserveInvalid ('a home file is a relative path inside the home: ' + $path) }
+        $hasValue = [bool]$seed.PSObject.Properties['value']; $hasText = [bool]$seed.PSObject.Properties['text']
+        if ($hasValue -eq $hasText) { Stop-ObserveInvalid ('a home file has a value (JSON) or a text: ' + $path) }
+        $seeds += $seed
+    }
+    if ($t.PSObject.Properties['policy']) {
+        if (-not ($t.policy -is [Management.Automation.PSCustomObject])) { Stop-ObserveInvalid 'ticks.policy is a policy object' }
+        $fixture.policy = $t.policy
+    }
+    $ticks = [pscustomobject]@{ count = [int]$count; cswap = $t.cswap; home = $seeds }
+    # Observe never lets a collector act: whatever the policy says, it only looks.
+    Set-ObserveMember $fixture.policy 'mode' 'monitor' $false
+}
 $policyText = $fixture.policy | ConvertTo-Json -Depth 30
 $statusText = $fixture.status | ConvertTo-Json -Depth 30
 
 $steps = New-Object Collections.Generic.List[object]
 foreach ($step in @($(if ($plan.steps) { $plan.steps } else { @([pscustomobject]@{ name = 'start'; at = '0' }) }))) {
     if (-not ([string]$step.name -match '^[A-Za-z0-9_.+-]+$') -or ($steps | Where-Object { $_.name -eq $step.name })) { Stop-ObserveInvalid ('step name missing or repeated: ' + $step.name) }
-    $at = $fixtureNow.Add($(if ($null -ne $step.at) { Get-ObserveSpan ([string]$step.at) } else { [timespan]::Zero }))
-    $steps.Add([pscustomobject]@{ name = [string]$step.name; now = $at.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') })
+    $span = $(if ($null -ne $step.at) { Get-ObserveSpan ([string]$step.at) } else { [timespan]::Zero })
+    # With ticks a step's time is an offset from when the ticks began, set as they run.
+    $at = if ($ticks) { $null } else { $fixtureNow.Add($span).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+    $steps.Add([pscustomobject]@{ name = [string]$step.name; now = $at; span = $span })
+}
+if ($ticks -and ($steps | Where-Object { $_.name -eq 'ticks' })) { Stop-ObserveInvalid 'the step name ticks is the collector''s own' }
+# What each tick left, under the step "ticks": tickN-status, tickN-collector, tickN-events
+# (its new event lines), tickN-printed, and cswap-calls (every request cswap was given).
+$tickCaptures = @()
+if ($ticks) {
+    for ($k = 1; $k -le $ticks.count; $k++) { foreach ($part in 'status', 'collector', 'events', 'printed') { $tickCaptures += "tick$k-$part" } }
+    $tickCaptures += 'cswap-calls'
 }
 function ConvertTo-ObserveExpected($Value) {
     if ($Value -is [bool]) { return $(if ($Value) { 'present' } else { 'absent' }) }
@@ -159,8 +199,12 @@ function ConvertTo-ObserveExpected($Value) {
 }
 $checks = @($plan.checks | Where-Object { $_ })
 foreach ($check in $checks) {
-    if (-not ($steps | Where-Object { $_.name -eq $check.step })) { Stop-ObserveInvalid ('a check names a step that is not in the timeline: ' + $check.step) }
-    if (-not ($captures | Where-Object { $_.id -eq $check.capture })) { Stop-ObserveInvalid ('a check names a capture that is not taken: ' + $check.capture) }
+    if ($ticks -and $check.step -eq 'ticks') {
+        if ($check.capture -notin $tickCaptures) { Stop-ObserveInvalid ('a check at the step ticks names one of ' + ($tickCaptures -join ', ') + ', not ' + $check.capture) }
+    } else {
+        if (-not ($steps | Where-Object { $_.name -eq $check.step })) { Stop-ObserveInvalid ('a check names a step that is not in the timeline: ' + $check.step) }
+        if (-not ($captures | Where-Object { $_.id -eq $check.capture })) { Stop-ObserveInvalid ('a check names a capture that is not taken: ' + $check.capture) }
+    }
     $kinds = @('text', 'match', 'json' | Where-Object { $check.PSObject.Properties[$_] })
     if ($kinds.Count -ne 1) { Stop-ObserveInvalid 'a check tests one of text, match or json' }
     if ($null -eq $check.candidate -or $null -eq $check.baseline) { Stop-ObserveInvalid 'a check declares what it expects of both the candidate and the baseline' }
@@ -209,7 +253,9 @@ function Format-ObserveArgument([string]$Word) {
 # The lab's and the release's own paths are written as <lab> and <root>, so the two sides
 # compare and no user path is kept.
 function Hide-ObservePaths([string]$Text, [string]$Root) {
-    foreach ($pair in @(@($lab, '<lab>'), @($Root, '<root>'))) {
+    # Each side's tick lab is the lab to its collector, so both read as <lab>.
+    $pairs = @(foreach ($own in $tickLab.Values) { , @($own, '<lab>') }) + @(, @($lab, '<lab>')) + @(, @($Root, '<root>'))
+    foreach ($pair in $pairs) {
         foreach ($form in @($pair[0], $pair[0].Replace('\', '/'), $pair[0].Replace('\', '\\'))) {
             $Text = [regex]::Replace($Text, [regex]::Escape($form), $pair[1].Replace('$', '$$'), 'IgnoreCase')
         }
@@ -247,20 +293,95 @@ function Invoke-ObserveReader([string]$Root, $Capture, [string]$Now) {
 $seen = @{}
 $problems = New-Object Collections.Generic.List[string]
 $wrote = New-Object Collections.Generic.List[string]
+$tickLab = [ordered]@{}
+$ticked = @{}
+function Reset-ObserveDirectory([string]$Path) {
+    if ([IO.Directory]::Exists($Path)) { [IO.Directory]::Delete($Path, $true) }
+    [void][IO.Directory]::CreateDirectory($Path)
+}
+if ($ticks) {
+    # The collector reads the real clock, so the two sides wake together: each in its own lab,
+    # from one origin, the whole second the ticks begin, against which their input's times
+    # resolve. Tick k starts on both sides at once, when both have finished tick k-1, so what
+    # each collector stamps, and every forecast it makes from it, is of the same moment. What
+    # is left of the milliseconds between them, ISO times and ages under a minute, is written
+    # as <time> and <s>.
+    $clock = [datetimeoffset]::UtcNow
+    $origin = [datetimeoffset]::FromUnixTimeSeconds($clock.ToUnixTimeSeconds() + 1)
+    $programs = @{}; $eventsSeen = @{}
+    foreach ($side in $sides.Keys) {
+        # Each side's collector starts from the same input: the policy, no snapshot, the seeded home.
+        $own = Join-Path $lab "tick-$side"
+        Reset-ObserveDirectory $own
+        foreach ($directory in 'state', 'home/AppData/Local', 'home/AppData/Roaming', 'home/Temp') { [void][IO.Directory]::CreateDirectory((Join-Path $own $directory)) }
+        Write-ObserveFile (Join-Path $own 'state/policy.json') $policyText
+        foreach ($seed in $ticks.home) {
+            $text = if ($seed.PSObject.Properties['text']) { [string]$seed.text } else { (Resolve-ObserveValue $seed.value $origin) | ConvertTo-Json -Depth 30 -Compress }
+            Write-ObserveFile (Join-Path (Join-Path $own 'home') ([string]$seed.path)) $text
+        }
+        $programs[$side] = New-ObserveTickPrograms $own ((Resolve-ObserveValue $ticks.cswap $origin) | ConvertTo-Json -Depth 30 -Compress)
+        $tickLab[$side] = $own
+        $eventsSeen[$side] = 0
+    }
+    $wait = ($origin - [datetimeoffset]::UtcNow).TotalMilliseconds
+    if ($wait -gt 0) { Start-Sleep -Milliseconds ([int][math]::Ceiling($wait)) }
+    for ($k = 1; $k -le $ticks.count; $k++) {
+        $running = @{}
+        foreach ($side in $sides.Keys) {
+            $own = $tickLab[$side]
+            $running[$side] = Start-ObserveTick (Join-Path $sides[$side] $readerName) $sides[$side] (Join-Path $own 'state') $own $programs[$side]
+        }
+        foreach ($side in $sides.Keys) {
+            $result = Wait-ObserveTick $running[$side]
+            if ($result.problem) { $problems.Add("$side at tick ${k}: $(Hide-ObservePaths $result.problem $sides[$side])") }
+            $own = Join-Path $tickLab[$side] 'state'
+            $read = { param($name) $path = Join-Path $own $name; if ([IO.File]::Exists($path)) { [IO.File]::ReadAllText($path) } else { '' } }
+            $lines = @(((& $read 'events.jsonl') -split "`r?`n") | Where-Object { $_ })
+            $parts = [ordered]@{ status = (& $read 'status.json'); collector = (& $read 'collector.json')
+                events = (($lines | Select-Object -Skip $eventsSeen[$side]) -join "`n"); printed = ('exit ' + $result.exit + "`n" + $result.output) }
+            $eventsSeen[$side] = $lines.Count
+            foreach ($part in $parts.Keys) {
+                $text = Hide-ObserveTickNoise (Hide-ObservePaths $parts[$part] $sides[$side])
+                $seen["$side|ticks|tick$k-$part"] = [pscustomobject]@{ exit = 0; output = $text; problem = $null }
+                Write-ObserveFile (Join-Path $reportRoot "frames/$side/ticks/tick$k-$part$(if ($part -in 'status', 'collector') { '.json' } else { '.txt' })") $text
+            }
+        }
+    }
+    foreach ($side in $sides.Keys) {
+        $calls = @(Get-ObserveTickCalls $tickLab[$side])
+        $seen["$side|ticks|cswap-calls"] = [pscustomobject]@{ exit = 0; output = ($calls -join "`n"); problem = $null }
+        Write-ObserveFile (Join-Path $reportRoot "frames/$side/ticks/cswap-calls.txt") ($calls -join "`n")
+        # Observe-only: the one request a collector may make of cswap is to list.
+        foreach ($call in $calls | Where-Object { $_ -ne 'cswap list --json' } | Select-Object -Unique) { $problems.Add("$side asked cswap for more than a list: $call") }
+        $ticked[$side] = Join-Path $tickLab[$side] 'state'
+    }
+    # A step at 0 is drawn the first whole second after the last tick: drawn earlier, the
+    # collectors' own records would lie in their readers' future.
+    $after = [timespan]::FromSeconds([math]::Ceiling(([datetimeoffset]::UtcNow - $origin).TotalSeconds) + 1)
+}
 foreach ($step in $steps) {
     foreach ($side in $sides.Keys) {
-        # Each side starts from the same fresh input, at the same path.
+        # Each side starts from the same fresh input, at the same path: the fixture, or what its ticks wrote.
         foreach ($file in [IO.Directory]::GetFiles($state)) { [IO.File]::Delete($file) }
-        Write-ObserveFile (Join-Path $state 'policy.json') $policyText
-        Write-ObserveFile (Join-Path $state 'status.json') $statusText
+        if ($ticks) {
+            foreach ($file in [IO.Directory]::GetFiles($ticked[$side])) { [IO.File]::Copy($file, (Join-Path $state ([IO.Path]::GetFileName($file)))) }
+            $now = $origin.Add($after).Add($step.span).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')
+            $step.now = $now
+        } else {
+            Write-ObserveFile (Join-Path $state 'policy.json') $policyText
+            Write-ObserveFile (Join-Path $state 'status.json') $statusText
+            $now = $step.now
+        }
+        $input_ = @([IO.Directory]::GetFiles($state) | ForEach-Object { [IO.Path]::GetFileName($_) })
         foreach ($capture in $captures) {
-            $result = Invoke-ObserveReader $sides[$side] $capture $step.now
+            $result = Invoke-ObserveReader $sides[$side] $capture $now
+            if ($ticks) { $result.output = Hide-ObserveTickNoise $result.output }
             $seen["$side|$($step.name)|$($capture.id)"] = $result
             $extension = if ($capture.surface -in @('status-json', 'tray')) { '.json' } else { '.txt' }
             Write-ObserveFile (Join-Path $reportRoot "frames/$side/$($step.name)/$($capture.id)$extension") $result.output
             if ($result.problem) { $problems.Add("$side at $($step.name), $($capture.id): $($result.problem)") }
         }
-        $left = @([IO.Directory]::GetFiles($state) | ForEach-Object { [IO.Path]::GetFileName($_) } | Where-Object { $_ -notin @('policy.json', 'status.json') })
+        $left = @([IO.Directory]::GetFiles($state) | ForEach-Object { [IO.Path]::GetFileName($_) } | Where-Object { $_ -notin $input_ })
         if ($left) { $wrote.Add("$side at $($step.name) wrote " + ($left -join ', ')) }
     }
 }
@@ -293,6 +414,9 @@ foreach ($step in $steps) {
         if ($seen["candidate|$($step.name)|$($capture.id)"].output -cne $seen["baseline|$($step.name)|$($capture.id)"].output) { $differences += "$($step.name) $($capture.id)" }
     }
 }
+foreach ($id in $tickCaptures) {
+    if ($seen["candidate|ticks|$id"].output -cne $seen["baseline|ticks|$id"].output) { $differences += "ticks $id" }
+}
 $failed = @($checkResults | Where-Object { -not $_.met })
 $reasons = @()
 if ($problems.Count) { $reasons += 'not every surface answered on both sides' }
@@ -301,8 +425,13 @@ if ($change -eq 'none' -and $differences.Count) { $reasons += ("{0} captures dif
 $verdict = if ($reasons.Count) { 'FAIL' } else { 'PASS' }
 
 # --- The report ---------------------------------------------------------------------------
-$notObserved = @('real key input (Space, arrows, Q) in a live terminal', 'a real terminal resize while open',
-    'restoring the terminal on exit', 'the collector, scheduled wakes and provider tools (observe runs the reader only)')
+$notObserved = @('real key input (Space, arrows, Q) in a live terminal', 'a real terminal resize while open', 'restoring the terminal on exit')
+if ($ticks) {
+    $notObserved += ('the real cswap, Codex and PowerShell (the {0} collector ticks ran observe-only against a stub cswap; nothing else was started)' -f $ticks.count)
+    $notObserved += 'scheduled wakes spread over real time (the ticks ran back to back)'
+} else {
+    $notObserved += 'the collector, scheduled wakes and provider tools (this scenario ran the reader only; see ticks)'
+}
 if ($platform -eq 'windows') { $notObserved += 'macOS (Mac CI covers it)' } else { $notObserved += 'Windows (Windows CI covers it)' }
 $copy = Join-Path $reportRoot 'scenario.json'
 if ([IO.Path]::GetFullPath($Scenario) -ne $copy) { Write-ObserveFile $copy ([IO.File]::ReadAllText([IO.Path]::GetFullPath($Scenario))) }
@@ -311,7 +440,8 @@ $summary = [ordered]@{
     candidate = [ordered]@{ sha = $CandidateSha; reader = 'candidate/' + $readerName }
     baseline = [ordered]@{ sha = $BaselineSha; reader = 'baseline/' + $readerName }
     platform = $platform; fixtureNow = $fixtureNow.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')
-    steps = $steps.ToArray(); captures = @($captures | ForEach-Object { $_.id })
+    ticks = $(if ($ticks) { [ordered]@{ count = $ticks.count; began = $origin.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ'); stepsAfter = $after.ToString(); captures = $tickCaptures } } else { $null })
+    steps = @($steps | ForEach-Object { [ordered]@{ name = $_.name; now = $_.now; after = $_.span.ToString() } }); captures = @($captures | ForEach-Object { $_.id })
     checks = @($checkResults); problems = $problems.ToArray(); differences = @($differences); stateWrites = $wrote.ToArray()
     scenario = 'scenario.json'; frames = 'frames/<side>/<step>/<capture>'; lab = 'lab/state'
     notObserved = $notObserved
@@ -323,7 +453,11 @@ $md = New-Object Text.StringBuilder
 [void]$md.AppendLine('')
 [void]$md.AppendLine("Claim: $($plan.claim)")
 [void]$md.AppendLine('')
-[void]$md.AppendLine(('Candidate `{0}` against baseline `{1}` on {2}; {3} steps from the fixture''s {4}; {5} captures per side per step.' -f (& $short $CandidateSha), (& $short $BaselineSha), $platform, $steps.Count, $summary.fixtureNow, $captures.Count))
+if ($ticks) {
+    [void]$md.AppendLine(('Candidate `{0}` against baseline `{1}` on {2}; each side''s collector ticked {3} times, then {4} steps, drawn from when the ticks began; {5} captures per side per step.' -f (& $short $CandidateSha), (& $short $BaselineSha), $platform, $ticks.count, $steps.Count, $captures.Count))
+} else {
+    [void]$md.AppendLine(('Candidate `{0}` against baseline `{1}` on {2}; {3} steps from the fixture''s {4}; {5} captures per side per step.' -f (& $short $CandidateSha), (& $short $BaselineSha), $platform, $steps.Count, $summary.fixtureNow, $captures.Count))
+}
 if ($reasons) { [void]$md.AppendLine(''); [void]$md.AppendLine('Why: ' + ($reasons -join '; ') + '.') }
 [void]$md.AppendLine('')
 if ($checkResults.Count) {
