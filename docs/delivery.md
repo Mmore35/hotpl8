@@ -181,7 +181,11 @@ the final head is handed over; a FAIL is fixed or explained first, and a changed
 needs a fresh run. The owner approves or declines from the handoff and does not need to
 open a preview; the pinned live command above stays available to look by hand.
 
-Observe runs the reader only. For presentation changes, the reader's own tests cover
+Observe runs the reader, and for a collector change its collector too: a scenario with
+`ticks` wakes each side's collector observe-only in a lab against a stub cswap, and checks
+what it wrote ([ticks](observe-scenarios.md#a-collector-change-ticks)). A collector PR whose
+claim ticks can express is observed with a check whose two expectations differ, not with
+`"change": "none"`. For presentation changes, the reader's own tests cover
 key input, resize and clean exit, and CI covers the other system; a PNG alone is not
 evidence of terminal behaviour. Run an independent review on the final candidate before
 merging; after merge, verify installed and running component adoption through normal

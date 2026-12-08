@@ -118,6 +118,86 @@ A delivery, collector or documentation PR changes no surface. Observe it to show
 It passes only when every capture at every step is the same on both sides, byte for byte,
 with the release paths written as `<root>`.
 
+### A collector change: ticks
+
+A collector PR changes what a wake writes, not how the reader draws it, so its fixture is
+not where the change shows. A scenario with `ticks` runs each side's own collector first:
+`hotpl8-native collect --observe-only`, `count` times back to back on the real clock, in a
+lab of its own, against a stub cswap that answers `cswap list --json` with the scenario's
+`cswap`. The steps are then drawn from the state those ticks wrote, in place of the fixture's
+status.
+
+```json
+{
+  "claim": "The account in use is kept, with no switch proposed, while cswap lists it token_expired with a young last good reading",
+  "ticks": {
+    "count": 2,
+    "policy": { "prefer": [1, 2], "reserve": [], "order": "soonest-reset", "pattern": "even",
+                "margin5h": 25, "margin7d": 20, "margin7dWork": 5, "hysteresis": 10 },
+    "cswap": {
+      "schemaVersion": 1, "activeAccountNumber": 1,
+      "accounts": [
+        { "number": 1, "email": "one@example.invalid", "usageStatus": "token_expired", "usage": null,
+          "lastGoodAgeSeconds": 60,
+          "lastGoodUsage": { "fiveHour": { "pct": 20, "resetsAt": "@now+1h" }, "sevenDay": { "pct": 50, "resetsAt": "@now+3d" } } },
+        { "number": 2, "email": "two@example.invalid", "usageStatus": "ok", "usageAgeSeconds": 30,
+          "usage": { "fiveHour": { "pct": 10, "resetsAt": "@now+1h" }, "sevenDay": { "pct": 90, "resetsAt": "@now+1d" } } }
+      ]
+    }
+  },
+  "steps": [ { "name": "plus1m", "at": "+1m" } ],
+  "checks": [
+    { "name": "no switch is proposed", "step": "ticks", "capture": "tick2-status",
+      "json": "proposedSlot", "candidate": "null", "baseline": "2" },
+    { "name": "cswap was only asked to list", "step": "ticks", "capture": "cswap-calls",
+      "match": "^(cswap list --json\n?)+$", "candidate": true, "baseline": true }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `ticks.cswap` | Required. What `cswap list --json` prints, as an object. Times in it are `@now` and `@epoch` values |
+| `ticks.count` | How many wakes, 1 to 5; 2 when left out |
+| `ticks.home` | Files written into the lab home before the first wake, each a relative `path` and either `value` (JSON, with `@now` and `@epoch` values resolved) or `text` (written as it is): cswap's cache under `.claude-swap-backup`, a credential file |
+| `ticks.policy` | The policy the collector reads, in place of the fixture's |
+
+Under the step `ticks` each side has these captures, for checks like any other:
+`tickN-status` and `tickN-collector` (`status.json` and `collector.json` after wake N),
+`tickN-events` (the event lines wake N added), `tickN-printed` (its exit and what it printed)
+and `cswap-calls` (every request cswap was given). `ticks` is not a step name a scenario may use.
+
+What keeps it a look and nothing more:
+
+- **Monitor only.** The policy's `mode` is set to `monitor` whatever the scenario says, and the
+  collector runs `--observe-only`: no switch, warm or recovery probe is made. A collector in
+  monitor mode still works out what it would do, so `decision.proposed`, `proposedSlot` and
+  the reasons are there to check.
+- **Nothing of this machine's.** cswap, Codex and PowerShell are always named, each a path in
+  the lab: the stub cswap, and for the other two a file that does not exist, so neither
+  starts. A request to cswap other than `list` is refused by the stub and is a problem. The
+  collector starts with a new environment: the system folder on `PATH`, and the home,
+  `LOCALAPPDATA`, `APPDATA`, `TEMP` and the state folder in the lab.
+- **One moment for both.** The collector reads the real clock, so both sides wake together:
+  every `@now` and `@epoch` value resolves against the whole second the ticks begin, and wake
+  N starts on both sides at once. A step's `at` is an offset from the first whole second after
+  the last wake.
+
+The two sides still run milliseconds apart, each in its own lab, so in every capture of a
+scenario with ticks ISO times read `<time>`, generated ids `<id>`, every count of seconds up to
+99 (`read 4s ago`, and `checks 30s` too) `<s>`, `secondsToLimit` `<forecast>` (it moves a second or two with those
+milliseconds) and `streamKey` `<stream>` (a digest of the state folder's path); the revision
+a build records of itself is left out, as a candidate built by CI records none. Check a time
+by what is drawn from it: `RESET`, `paced`, a proposal, `~144h to limit`; a poll interval by
+`pollSeconds` in `status-json`.
+
+Some collector changes cannot be expressed this way, and a scenario should say so in its
+`reason` instead of passing a check that shows nothing: anything that needs a real switch
+(a switch back, an `active` that changes between wakes), a warm or a probe, a cswap whose
+answer changes between wakes, or wakes spread over minutes (a dwell). A seeded time a few
+seconds off a threshold the collector forecasts against, such as six days, can land on either
+side of it: pick a value clear of it (`@now+5d`).
+
 ## The verdict
 
 PASS needs all of: every capture answered on both sides; every check met on both sides; for
@@ -135,15 +215,16 @@ folder `-Report` names when the runner is called directly:
 | `report.json` | The same, with the steps, captures, problems, differing captures and any file a reader wrote into its state folder (`stateWrites`) |
 | `scenario.json` | The scenario as run |
 | `frames/SIDE/STEP/CAPTURE.txt` | Every capture, `.json` for `status-json` and `tray`, with lab and release paths hidden |
+| `frames/SIDE/ticks/` | With `ticks`, what each wake left: `tickN-status.json`, `tickN-collector.json`, `tickN-events.txt`, `tickN-printed.txt`, `cswap-calls.txt` |
 
 `previews/pr-NUMBER/SHA/observed.json` records the last verdict for that revision. The
 command prints `{"state":"observed","verdict":...,"report":...}` as its last line, or
 `{"state":"blocked","reason":...}` with status 11.
 
-Observe runs the reader only. It does not observe key input or a resize in a live terminal,
-the terminal being restored on exit, the collector, scheduled wakes or provider tools, or
-the other operating system; the report lists these, and CI and the other suites cover
-them. `hotpl8 preview pr NUMBER -Live` stays available to look by hand.
+Observe runs the reader, and with `ticks` the collector in the lab against a stub cswap. It
+does not observe key input or a resize in a live terminal, the terminal being restored on
+exit, the real cswap, Codex or PowerShell, wakes spread over real time, or the other
+operating system; the report lists these, and CI and the other suites cover them. `hotpl8 preview pr NUMBER -Live` stays available to look by hand.
 
 Before merge the installed `hotpl8` may predate `observe`. Run the candidate's own runner
 against the installation instead:
