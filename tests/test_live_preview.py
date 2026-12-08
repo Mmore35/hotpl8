@@ -491,6 +491,7 @@ class Observe(Fixture):
         self.scenario = self.root / "claim.json"
         d.write(self.scenario, dict(claim="fictional claim", change="none", reason="fictional"))
         self.exit = 0
+        self.report_json = None
 
     def release(self, sha):
         (self.root / "releases" / sha).mkdir(parents=True)
@@ -509,6 +510,8 @@ class Observe(Fixture):
         self.assertIs(kwargs["stdin"], subprocess.DEVNULL)  # Nobody is at a keyboard.
         for key in ("HOTPL8_INSTALL_DIRECTORY", "HOTPL8_STATE_DIRECTORY", "GH_TOKEN"):
             self.assertNotIn(key, kwargs["env"])
+        if self.report_json is not None:
+            Path(value("-Report"), "report.json").write_text(self.report_json, encoding="utf-8")
         return subprocess.CompletedProcess(argv, self.exit)
 
     def observed(self, sha=SHA, **options):
@@ -533,6 +536,31 @@ class Observe(Fixture):
         # The downloaded session is gone; only the report remains.
         self.assertEqual(sorted(p.name for p in target.iterdir()), sorted([report.name, "observed.json"]))
         self.assertEqual((self.root / "current.json").read_bytes(), self.before)
+
+    def test_the_record_says_what_a_pass_rests_on(self):
+        # A collector claim: two wakes, two checks that expect the sides to differ, one that does not.
+        check = lambda candidate, baseline: dict(expected=dict(candidate=candidate, baseline=baseline))
+        self.report_json = json.dumps(dict(change="visible", ticks=dict(count=2), checks=[
+            check("ok", "incomplete"), check("absent", "present"), check("present", "present")]))
+        self.assertEqual(self.observed(), live.PASS)
+        receipt = d.read(self.root / "previews/pr-34" / SHA / "observed.json")
+        digest = hashlib.sha256(self.scenario.read_bytes()).hexdigest()
+        self.assertEqual((receipt["change"], receipt["ticks"], receipt["discriminating"], receipt["scenarioSha256"]),
+                         ("visible", 2, 2, digest))
+        # No visible change and no ticks: nothing in it could fail on main.
+        self.report_json = json.dumps(dict(change="none", ticks=None, checks=[]))
+        self.observed()
+        receipt = d.read(self.root / "previews/pr-34" / SHA / "observed.json")
+        self.assertEqual((receipt["change"], receipt["ticks"], receipt["discriminating"]), ("none", 0, 0))
+        # A report that cannot be read says nothing in the run's favour.
+        for broken in (None, "not json", json.dumps(dict(checks=[]))):
+            self.report_json = broken
+            with self.subTest(report=broken):
+                shutil.rmtree(self.root / "previews/pr-34" / SHA, ignore_errors=True)
+                self.observed()
+                receipt = d.read(self.root / "previews/pr-34" / SHA / "observed.json")
+                self.assertEqual((receipt["change"], receipt["ticks"], receipt["discriminating"]), (None, None, None))
+                self.assertEqual(receipt["scenarioSha256"], digest)
 
     def test_fail_is_a_verdict_and_any_other_exit_is_an_error(self):
         self.exit = live.FAIL

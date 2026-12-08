@@ -283,6 +283,24 @@ def baseline_release(trusted, sha):
     return cached
 
 
+def judged(report_json, scenario):
+    """What a PASS rests on, for a reader of observed.json that cannot open the report: the change
+    claimed, how many times each side's collector woke (0 without ticks), how many checks expect
+    the two sides to differ (the ones that could fail on main), and the scenario's digest. A
+    report that cannot be read leaves them null, which says nothing in the run's favour."""
+    found = dict(change=None, ticks=None, discriminating=None)
+    try:
+        data = json.loads(Path(report_json).read_text(encoding="utf-8-sig"))
+        checks = data.get("checks") or []
+        found = dict(change=data["change"], ticks=int((data.get("ticks") or {}).get("count", 0)),
+                     discriminating=sum(1 for check in checks
+                                        if check["expected"]["candidate"] != check["expected"]["baseline"]))
+    except (OSError, ValueError, UnicodeDecodeError, KeyError, TypeError, AttributeError):
+        pass
+    found["scenarioSha256"] = hashlib.sha256(Path(scenario).read_bytes()).hexdigest()
+    return found
+
+
 def observe(root, number, trusted_sha, scenario, report=None, baseline=None, gh=None):
     """Run the trusted candidate's reader beside its baseline's through a scenario, with no
     terminal and no owner: PASS 0, FAIL 10. Nothing is activated; the report stays in previews/."""
@@ -319,7 +337,8 @@ def observe(root, number, trusted_sha, scenario, report=None, baseline=None, gh=
         raise DeliveryError("The observation could not be made (exit " + str(result.returncode) + ")")
     verdict = "PASS" if result.returncode == PASS else "FAIL"
     write(trusted["target"] / "observed.json", dict(pr=number, sha=sha, baseline=base, verdict=verdict,
-                                                    report=str(report), at=now()))
+                                                    report=str(report), at=now(),
+                                                    **judged(report / "report.json", scenario)))
     print(json.dumps(dict(state="observed", verdict=verdict, pr=number, sha=sha, baseline=base,
                           report=str(report / "report.md"))), flush=True)
     return result.returncode
