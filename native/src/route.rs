@@ -15,7 +15,7 @@ use crate::json;
 use crate::observation::{add_observation_capacity, codex_observation};
 use crate::policy::{assert_codex_policy, assert_policy, home_path};
 use crate::ps::*;
-use crate::registry::configured_provider;
+use crate::registry::{configured_provider, configured_providers, provider_in_use};
 use crate::request::full_path;
 use crate::sha256;
 use crate::time::Dto;
@@ -29,7 +29,8 @@ use std::rc::Rc;
 pub const CONFLICTS: [&str; 5] = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_SQLITE_HOME", "OPENAI_BASE_URL"];
 
 /// The refusals the bridge is told by name. Any other is `routing_failed`.
-const REFUSALS: [&str; 17] = [
+const REFUSALS: [&str; 18] = [
+    "routing_not_set_up",
     "routing_environment_conflict",
     "routing_invalid_request",
     "routing_duplicate_identity",
@@ -166,8 +167,21 @@ pub fn chosen(route: &Route, request: &V) -> R<V> {
         snapshot => snapshot?,
     };
     assert_policy(&policy)?;
+    // A policy with no Codex account does not use Codex here: there is nothing to choose
+    // from and nothing gone wrong, so no reading is looked at or waited for. A Codex part
+    // that is there is checked first, so one HotPl8 never writes is still routing_failed.
+    let mut configured = false;
+    for registration in configured_providers(&policy, false)? {
+        configured |= registration.g("id")?.ceq_s("codex")?;
+    }
+    if !configured {
+        return fail("routing_not_set_up");
+    }
     let part = configured_provider(&policy, "codex", false)?.g("policy")?;
     assert_codex_policy(&part)?;
+    if !provider_in_use(&policy, "codex")? {
+        return fail("routing_not_set_up");
+    }
     let state = json::read_or_null(&route.directory.join("codex-state.json"));
     let status = json::read_or_null(&route.directory.join("status.json")).g("providers")?.g("codex")?;
     let now = (route.clock)()?;
@@ -396,7 +410,8 @@ pub fn chosen(route: &Route, request: &V) -> R<V> {
 /// src/codex-route.ps1: the one line answered to one line asked, and whether it names an
 /// account. A refusal is written to the event log as its code and the time, and nothing of
 /// the request, the account, the home or what Codex said. Work nobody waits for that found
-/// the lock held was passed over, not refused, and leaves no line.
+/// the lock held was passed over, not refused, and leaves no line. Nor does a request when
+/// HotPl8 has no Codex account: T3 asks at every start, and nothing has failed.
 pub fn answered(route: &Route, line: Option<&str>) -> (String, bool) {
     let mut request = V::Null;
     let answer = || -> R<String> {
@@ -414,7 +429,7 @@ pub fn answered(route: &Route, line: Option<&str>) -> (String, bool) {
         None => "routing_failed",
     };
     let passed_over = code == "routing_account_busy" && request.is_obj() && request.g("intent").and_then(|intent| intent.eq_s("rebind")).unwrap_or(false);
-    if !passed_over {
+    if !passed_over && code != "routing_not_set_up" {
         files::event(route.directory, code, None);
     }
     (format!(r#"{{"error":"{code}"}}"#), false)
@@ -498,7 +513,7 @@ pub fn started(arguments: &[OsString]) -> Result<bool, String> {
 pub mod tests {
     use super::*;
     use crate::codex_read::Auth;
-    use crate::files::tests::{let_go, scratch};
+    use crate::files::tests::{let_go, scratch, Scratch};
     use std::cell::{Cell, RefCell};
 
     const NOON: &str = "2026-10-07T12:00:00.0000000+00:00";
@@ -516,7 +531,7 @@ pub mod tests {
     /// each test says what a read answers. It is noon throughout, and time passes only as
     /// the route pauses or a read says it took. A launch is tried at the same accounts.
     pub struct Lab {
-        pub directory: PathBuf,
+        pub directory: Scratch,
         spent: Cell<i64>,
         conflicted: Cell<bool>,
         pub policy: V,
@@ -1220,6 +1235,59 @@ pub mod tests {
         let (line, given) = lab.route(&|id, _, _| lab.fresh(id), |route| answered(route, Some(&lab.line(r#""operation":"select""#))));
         assert!(given && !line.contains('\n') && line.starts_with(r#"{"slot":"a","home":"#) && line.ends_with(r#""auth":{"accessToken":"fixture-token-a","chatgptAccountId":"a"}}"#), "{}", line.replace("fixture-token-a", "..."));
         assert_eq!(lab.events().len(), events.len());
+    }
+
+    #[test]
+    fn a_policy_with_no_codex_account_is_not_set_up_and_leaves_no_line() {
+        let lab = Lab::new();
+        let unexpected = |_: &str, _: &Asked, _: u64| -> HomeRead { panic!("nothing is read") };
+        let operations = [r#""operation":"select""#, r#""operation":"select","intent":"rebind","previousSlot":"a""#, r#""operation":"connect""#, r#""operation":"exec""#, r#""operation":"refresh","previousSlot":"a","accountId":"a""#];
+        // Every account parked: the policy keeps its Codex part with empty lists, and the
+        // collector stops writing Codex readings, so the last ones age and then go.
+        lab.accounts("slots", Vec::<V>::new().into());
+        lab.accounts("prefer", Vec::<V>::new().into());
+        lab.collected("ok", 3600, 3600);
+        for members in operations {
+            assert_eq!(code(lab.tried(&lab.asks(members), &unexpected)), "routing_not_set_up", "{members}");
+        }
+        lab.remove("status.json");
+        assert_eq!(code(lab.tried(&lab.asks(operations[0]), &unexpected)), "routing_not_set_up");
+        // A policy that never had a Codex part is the same.
+        lab.policy.remove_member("codex").ok().unwrap();
+        lab.save("policy.json", &lab.policy);
+        assert_eq!(code(lab.tried(&lab.asks(operations[0]), &unexpected)), "routing_not_set_up");
+        // T3 asks at every start: it is told, and nothing is recorded, since nothing failed.
+        let answer = lab.route(&unexpected, |route| answered(route, Some(&lab.line(operations[0]))));
+        assert_eq!(answer, (r#"{"error":"routing_not_set_up"}"#.to_string(), false));
+        assert!(lab.events().is_empty());
+        // What is wrong with the request or the caller is still said first, and recorded.
+        lab.conflicted.set(true);
+        let answer = lab.route(&unexpected, |route| answered(route, Some(&lab.line(operations[0]))));
+        assert_eq!(answer, (r#"{"error":"routing_environment_conflict"}"#.to_string(), false));
+        assert_eq!(lab.events().len(), 1);
+    }
+
+    #[test]
+    fn a_codex_part_with_no_account_is_still_checked_first() {
+        let lab = Lab::new();
+        let unexpected = |_: &str, _: &Asked, _: u64| -> HomeRead { panic!("nothing is read") };
+        lab.accounts("slots", Vec::<V>::new().into());
+        lab.accounts("prefer", Vec::<V>::new().into());
+        lab.accounts("bogus", 1.into());
+        let answer = lab.route(&unexpected, |route| answered(route, Some(&lab.line(r#""operation":"select""#))));
+        assert_eq!(answer, (r#"{"error":"routing_failed"}"#.to_string(), false));
+        let events = lab.events();
+        assert!(events.len() == 1 && events[0].contains("routing_failed"), "{events:?}");
+    }
+
+    #[test]
+    fn an_account_that_is_disabled_still_sets_codex_up() {
+        let lab = Lab::new();
+        lab.accounts("disabled", vec![V::s_of("a"), V::s_of("b")].into());
+        lab.collected("ok", 3600, 3600);
+        assert_eq!(code(lab.given(&lab.asks(r#""operation":"select""#))), "routing_stale");
+        lab.collected("ok", 0, 0);
+        assert_eq!(code(lab.given(&lab.asks(r#""operation":"select""#))), "routing_unavailable");
     }
 
     #[test]

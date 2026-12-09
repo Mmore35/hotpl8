@@ -6,6 +6,8 @@ What to check when readings become unavailable, a Claude reading drops, or Codex
 
 Run `hotpl8 explain` and inspect the sanitized local `events.jsonl`. `state_io_failed` with a known state filename means local persistence failed; it does not mean the provider rejected your login. Windows replacement error 1175 can occur during replacement's delete phase. The shared writer retries safe contention for up to one second, retaining complete old data on failure. Persistent required-state failures retry on the next scheduler minute; network/provider failures keep their own backoff.
 
+A `claude_observation_unavailable` or `codex_observation_unavailable` event names each account the wake could not read, and why, in its `detail`: `slot 2: authRequired` for a Claude slot, the account ID for a Codex one. `stale` means the account answered nothing new, `unregistered` that cswap does not know the slot, and `unknown` that the reason was not one of HotPl8's own codes.
+
 The dashboard distinguishes local write failure from native observation failure and retains old account details without treating them as current launch permission. A failure for one provider does not mark the other provider unhealthy. A locked legacy `status.js` or `status.txt` mirror cannot invalidate a successfully published `status.json`.
 
 Update the installed collector as well as the preview code, then reopen the dashboard to load reader changes. A passive preview alone cannot repair the collector. Do not delete account homes or sign in again merely because a local state write failed. If failures continue after updating, retain the sanitized error code, state filename and timestamp for diagnosis. Avoid attaching credentials or unredacted provider output.

@@ -27,7 +27,9 @@ for($i=0;$i -lt $Forward.Count;$i++){
         $name=$item.TrimEnd(':');$i++;$value=$Forward[$i]
         if($value -is [bool] -or $value -is [Management.Automation.SwitchParameter]){
             if([bool]$value){$native.Add($name)}
-        }else{$native.Add($name);$native.Add([string]$value)}
+        }elseif($null -ne $value){$native.Add($name);$native.Add([string]$value)}
+        # A $null value is left out with its name, as if it was not given. Passed on as an
+        # empty word it would ask a typed parameter to read "" now that empty words arrive.
     }else{$native.Add([string]$item)}
 }
 $Forward=$native.ToArray()
@@ -49,8 +51,30 @@ do{
         $current=Get-Content -LiteralPath (Join-Path $root 'current.json') -Raw -Encoding UTF8|ConvertFrom-Json
         if($current.sha -notmatch '^[a-f0-9]{40}$' -or $current.release -cne ('releases/'+$current.sha)){throw 'Invalid installed release pointer.'}
         $script=Join-Path (Join-Path $root $current.release) ($Entry+'.ps1')
-        & $exe -NoProfile -ExecutionPolicy Bypass -File $script @Forward
-        $code=$LASTEXITCODE
+        $words=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$script)+@($Forward)
+        if($env:OS -eq 'Windows_NT'){
+            # Windows PowerShell 5.1 (and 7 before 7.3) passes `& $exe @words` on without
+            # escaping a word's own double quotes, and drops an empty word, so
+            # `hotpl8 agent -RequestJson '{"a":1}'` reached the release as {a:1}. The command
+            # line is written here instead, each word quoted the way the C runtime reads it back
+            # (src/common.ps1 ConvertTo-NativeArgument; this file stands alone), and handed over
+            # whole through --%, which takes the rest of its line as it is and expands
+            # %NAME% once. It stays `& $exe`, not Process.Start: a caller in a PowerShell
+            # session (the app\*.ps1 shims) keeps the child's output in its pipeline and its
+            # current folder. The variable holds only what the child's command line shows.
+            $env:HOTPL8_LAUNCH_WORDS=(@($words|ForEach-Object{
+                $word=[string]$_
+                if($word.Length -gt 0 -and $word -notmatch '[\s"]'){$word}
+                else{'"'+[regex]::Replace([regex]::Replace($word,'(\\*)"','$1$1\"'),'(\\+)$','$1$1')+'"'}
+            }) -join ' ')
+            try{
+                & $exe --% %HOTPL8_LAUNCH_WORDS%
+                $code=$LASTEXITCODE
+            }finally{Remove-Item Env:HOTPL8_LAUNCH_WORDS -ErrorAction SilentlyContinue}
+        }else{
+            & $exe @words
+            $code=$LASTEXITCODE
+        }
     }finally{if($lease){$lease.Dispose()}}
 }while($code -eq 75 -and $display)
 exit $code

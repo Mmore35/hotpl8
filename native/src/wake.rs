@@ -119,7 +119,8 @@ fn gathered(wake: &Wake) -> R<Outcome> {
                 set_collection_result(&collector, &id, result.success, now()?, result.healthy_seconds, None)?;
                 if result.incomplete {
                     failed = true;
-                    files::event(directory, &format!("{id}_observation_unavailable"), None);
+                    // Which accounts had no reading, and why, so the event can be acted on.
+                    files::event_detail(directory, &format!("{id}_observation_unavailable"), None, Some(&result.unobserved.join("; ")));
                 }
                 own_lines.push((id.clone(), result.lines));
                 printed.extend(result.action.filter(|action| !action.is_empty()));
@@ -331,6 +332,7 @@ mod tests {
     use super::*;
     use crate::claude_tick::tests::{Lab, NOON};
     use crate::display::packaged_data;
+    use crate::files::tests::let_go;
 
     /// One Claude account, looked at and never acted on.
     const POLICY: &str = r#"{"prefer":[1],"reserve":[],"mode":"monitor","order":"prefer","margin5h":25,"margin7d":20,"hysteresis":10,"labels":{"1":"One"}}"#;
@@ -355,16 +357,27 @@ mod tests {
     fn wake(lab: &Lab, later: i64) -> String {
         lab.later.set(later);
         let clock = || Dto::parse(NOON)?.plus_seconds(lab.later.get());
-        let outcome = collect(&Wake {
-            root: &lab.directory,
-            directory: &lab.state,
-            home: &lab.home,
-            cswap: Some(&lab.stub),
-            scheduled: true,
-            observe_only: true,
-            clock: &clock,
-            codex: &|_, _| HomeRead { elapsed_ms: 0, outcome: Err("no Codex account is enrolled") },
-            upkeep: &|_| Ok(()),
+        // A wake that finds tick.lock held leaves at once and changes nothing. Off Windows a
+        // lock belongs to the open file, and a program another test thread is starting holds
+        // a copy of this one until it becomes that program, so the wake just before can leave
+        // the lock looking held (let_go). On macOS CI that skipped a wake now and then and
+        // the test read the one before it (issue #85). A wake that never started, which
+        // collector.json shows by a start other than this one's, is made again.
+        let expected = clock().ok().unwrap().o();
+        let outcome = let_go(|| {
+            let outcome = collect(&Wake {
+                root: &lab.directory,
+                directory: &lab.state,
+                home: &lab.home,
+                cswap: Some(&lab.stub),
+                scheduled: true,
+                observe_only: true,
+                clock: &clock,
+                codex: &|_, _| HomeRead { elapsed_ms: 0, outcome: Err("no Codex account is enrolled") },
+                upkeep: &|_| Ok(()),
+            });
+            let started = json::read_or_null(&lab.state.join("collector.json")).g("startedAt").ok().unwrap();
+            started.as_str().is_some_and(|started| started == expected).then_some(outcome)
         });
         let said = |value: &V, name: &str| match value.g(name).ok().unwrap() {
             V::Null => "-".to_string(),
@@ -387,6 +400,12 @@ mod tests {
         )
     }
 
+    /// The last line of events.jsonl, or nothing.
+    fn last_event(lab: &Lab) -> String {
+        let text = std::fs::read_to_string(lab.state.join("events.jsonl")).unwrap_or_default();
+        text.lines().last().unwrap_or_default().to_string()
+    }
+
     /// cswap spaces its own requests, up to half an hour apart after one is refused, and
     /// goes on answering "ok" with the reading it has. That reading is too old to act on
     /// and is shown as old; it is not a cswap that could not be read. Waiting would bring
@@ -399,6 +418,8 @@ mod tests {
         // Twenty-five minutes old: past the fifteen a reading may be acted on.
         lab.list(&read(40, 1500));
         assert_eq!(wake(&lab, 60), "failed=true status=ok fresh=false used=40 error=- failures=0 wait=60");
+        // The event says which account had no reading, and why.
+        assert!(last_event(&lab).ends_with(r#","code":"claude_observation_unavailable","detail":"slot 1: stale"}"#), "{}", last_event(&lab));
         lab.list(&read(40, 1560));
         assert_eq!(wake(&lab, 120), "failed=true status=ok fresh=false used=40 error=- failures=0 wait=60");
         // cswap has asked again, and the wake a minute later shows it.
@@ -450,6 +471,7 @@ mod tests {
         for (later, state) in [(60, "token_expired"), (120, "unavailable"), (180, "relogin_required")] {
             lab.list(&listed(1, &format!(r#""usageStatus":"{state}","usage":null,"lastGoodAgeSeconds":400"#)));
             assert_eq!(wake(&lab, later), format!("failed=true status={state} fresh=false used=- error=- failures=0 wait=60"));
+            assert!(last_event(&lab).ends_with(&format!(r#","code":"claude_observation_unavailable","detail":"slot 1: {state}"}}"#)), "{}", last_event(&lab));
         }
         lab.list(&read(41, 15));
         assert_eq!(wake(&lab, 240), "failed=false status=ok fresh=true used=41 error=- failures=0 wait=60");

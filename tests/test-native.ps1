@@ -533,6 +533,12 @@ try{
             # Everything else goes to launch.ps1 in the same words.
             $result=Invoke-Typed ($launcher+' refresh -Slot main') $path
             Assert ($result.exitCode -eq 99 -and ((Get-Calls) -join ';') -ceq ('-NoProfile|-ExecutionPolicy|Bypass|-File|'+$script+'|-Entry|hotpl8|refresh|-Slot|main')) ([string]$result.exitCode+' '+((Get-Calls) -join ';'))
+            # launch2.cmd hands launch.ps1 whole words, a word's own double quotes and an empty
+            # word among them. (The stand-in PowerShell here never runs launch.ps1 itself; the
+            # next Check does.)
+            [IO.File]::WriteAllText($log,'')
+            $result=Invoke-Typed ($launcher+' agent -RequestJson "{\"a\":\"b c\"}" -Label "" -Path "C:\x y\\"') $path
+            Assert ($result.exitCode -eq 99 -and ((Get-Calls) -join ';') -ceq ('-NoProfile|-ExecutionPolicy|Bypass|-File|'+$script+'|-Entry|hotpl8|agent|-RequestJson|{"a":"b c"}|-Label||-Path|C:\x y\')) ([string]$result.exitCode+' '+((Get-Calls) -join ';'))
             foreach($name in $names){[Environment]::SetEnvironmentVariable($name,'')}
             # What is out of the ordinary is launch.ps1's to report, in the words it has for it:
             # an update in progress,
@@ -548,6 +554,31 @@ try{
             [IO.File]::Delete((Join-Path $inForce $relative))
             $result=Invoke-Typed ($launcher+' status')
             Assert ($result.exitCode -eq 1 -and $result.output -eq '' -and $result.errors -ceq $noReader) ([string]$result.exitCode+' '+$result.output+$result.errors)
+        }
+        Check 'launch.ps1 hands the release every word whole, and a caller in the session its output' {
+            # Under the real Windows PowerShell 5.1, against a release whose entry repeats each
+            # word it got, the folder it runs in, and ends 7. Windows PowerShell 5.1 once handed
+            # `agent -RequestJson '{"a":1}'` on as {a:1} and dropped an empty word.
+            $own=Join-Path $lab 'own launch';$sha='b'*40;$inForce=Join-Path $own ('releases\'+$sha)
+            [void][IO.Directory]::CreateDirectory($inForce);[void][IO.Directory]::CreateDirectory((Join-Path $own 'app'))
+            [IO.File]::Copy((Join-Path $root 'delivery/launch.ps1'),(Join-Path $own 'launch.ps1'))
+            Write-Hotpl8Text (Join-Path $own 'delivery.json') (@{stateDirectory=$state}|ConvertTo-Json) -NoBom
+            Write-Hotpl8Text (Join-Path $own 'current.json') ([ordered]@{protocol=1;sha=$sha;release='releases/'+$sha}|ConvertTo-Json) -NoBom
+            Write-Hotpl8Text (Join-Path $inForce 'hotpl8.ps1') ((@('foreach($word in $args){''<''+$word+''>''}','''in ''+(Get-Location).Path','exit 7') -join "`r`n")+"`r`n")
+            # What delivery/setup.py writes for the app path that scheduled tasks and shortcuts name.
+            Write-Hotpl8Text (Join-Path $own 'app\hotpl8.ps1') ("& (Join-Path (Split-Path `$PSScriptRoot -Parent) 'launch.ps1') -Entry hotpl8 @args`nexit `$LASTEXITCODE`n") -NoBom
+            # Started as a program, from a command line that holds each word whole.
+            $words=@('agent','-RequestJson','{"a":"b c"}','-Label','','-Path','C:\x y\','%PATH%','a\\"b')
+            $result=Invoke-Hotpl8NativeProcess $desktop (@('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $own 'launch.ps1'))+$words)
+            $want=(@($words|ForEach-Object{'<'+$_+'>'})+@('in '+(Get-Location).Path)) -join "`r`n"
+            Assert ($result.exitCode -eq 7 -and $result.errors -eq '' -and $result.output.TrimEnd() -ceq $want) ('started: '+$result.exitCode+' <'+$result.output+'> <'+$result.errors+'>')
+            # Called in a PowerShell session through the app path: the release's output is the
+            # caller's to keep, it runs in the caller's folder, and nothing is left in the session.
+            $caller=Join-Path $lab 'caller.ps1'
+            Write-Hotpl8Text $caller ((@('param($Shim,$From)','Set-Location -LiteralPath $From','$out=& $Shim agent -RequestJson ''{"a":"b c"}'' -Label ''''','''code ''+$LASTEXITCODE','''kept ''+@($out).Count','$out','''left <''+$env:HOTPL8_LAUNCH_WORDS+''>''') -join "`r`n")+"`r`n")
+            $result=Invoke-Hotpl8NativeProcess $desktop @('-NoProfile','-ExecutionPolicy','Bypass','-File',$caller,(Join-Path $own 'app\hotpl8.ps1'),$inForce)
+            $want=(@('code 7','kept 6','<agent>','<-RequestJson>','<{"a":"b c"}>','<-Label>','<>',('in '+$inForce),'left <>')) -join "`r`n"
+            Assert ($result.exitCode -eq 0 -and $result.errors -eq '' -and $result.output.TrimEnd() -ceq $want) ('in session: '+$result.exitCode+' <'+$result.output+'> <'+$result.errors+'>')
         }
     }
 }finally{

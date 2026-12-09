@@ -104,6 +104,22 @@ try{
         Assert ($r.output|ConvertFrom-Json).ok
         $r=Invoke-AgentTestCli '{bad';Assert ($r.exit -eq 1 -and -not $r.error);Assert (($r.output|ConvertFrom-Json).error.code -eq 'invalid_json')
     }
+    Check 'JSON piped to the command inside a PowerShell session reaches it' {
+        # `$json | hotpl8 agent` with a checkout on PATH runs hotpl8.ps1 in the caller's session.
+        # Its standard input stays open here, so a command that waited on it would time out.
+        $script=(Join-Path $root 'hotpl8.ps1').Replace("'","''");$state=$dir.Replace("'","''")
+        $command="`$ProgressPreference='SilentlyContinue';@('{`"apiVersion`":1,','`"operation`":`"status`",`"arguments`":{}}') | & '$script' agent -StateDirectory '$state'"
+        $psi=New-Object Diagnostics.ProcessStartInfo
+        $psi.FileName=(Get-Process -Id $PID).Path
+        $psi.Arguments='-NoProfile -ExecutionPolicy Bypass -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+        $psi.UseShellExecute=$false;$psi.CreateNoWindow=$true;$psi.RedirectStandardInput=$true;$psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true
+        $process=[Diagnostics.Process]::Start($psi)
+        try{
+            $out=$process.StandardOutput.ReadToEndAsync();$err=$process.StandardError.ReadToEndAsync()
+            Assert ($process.WaitForExit(90000)) 'piped JSON was not read; the command waited on standard input'
+            Assert (($out.Result|ConvertFrom-Json).ok -and -not $err.Result) ($out.Result+$err.Result)
+        }finally{if(-not $process.HasExited){$process.Kill()};$process.Dispose()}
+    }
     Check 'legacy JSON status remains unwrapped' {
         $psi=New-Object Diagnostics.ProcessStartInfo
         $psi.FileName=(Get-Process -Id $PID).Path

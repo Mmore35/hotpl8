@@ -5,15 +5,16 @@ foreach($module in @('common','config','diagnostics','management','onboarding','
 . (Join-Path $root 'src/providers/codex.ps1')
 $lab=Join-Path ([IO.Path]::GetTempPath()) ('hotpl8-onboarding-flow-'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($lab)
-$script:passed=0;$script:failed=0;$script:workers=0;$script:installs=0;$script:logins=0;$script:completed=0
+$script:passed=0;$script:failed=0;$script:captures=0;$script:workers=0;$script:installs=0;$script:logins=0;$script:completed=0
 function Assert($Value,$Message='assertion failed'){if(-not $Value){throw $Message}}
 function Check($Name,[scriptblock]$Body){try{& $Body;$script:passed++;'PASS '+$Name}catch{$script:failed++;'FAIL '+$Name+': '+$_.Exception.Message+' at '+$_.ScriptStackTrace}}
 function Reject([scriptblock]$Body){$rejected=$false;try{& $Body|Out-Null}catch{$rejected=$true};Assert $rejected 'expected rejection'}
 function Start-Hotpl8OnboardingWorker {$script:workers++}
 function Get-Hotpl8OnboardingDependencies($Provider){if($script:missing){'fixture-tool'}}
+$script:realCandidates=${function:Get-Hotpl8OnboardingCandidates}
 function Get-Hotpl8OnboardingCandidates($Directory,$Provider){@($script:candidates|Where-Object provider -EQ $Provider)}
 function Install-Hotpl8OnboardingDependencies {$script:installs++;$script:missing=$false}
-function Add-Hotpl8NativeClaudeAccount {return $null}
+function Add-Hotpl8NativeClaudeAccount {$script:captures++;return $null}
 function Connect-Hotpl8NativeAccount($Directory,$Operation){$script:logins++;return [pscustomobject]@{id='signed-in';provider=$Operation.provider;home=(Join-Path $Directory 'native');slot='new';label='Fixture';status='ok';enrolled=$false}}
 function Complete-Hotpl8OnboardingAccount($Directory,$Operation){
     $script:completed++
@@ -27,8 +28,8 @@ function BeginFixture([string]$Name,[string]$Provider='codex',[switch]$NewAccoun
     return Invoke-Hotpl8Onboarding $script:directory begin '' $Provider -NewAccount:$NewAccount
 }
 function RunFixture($Result){Invoke-Hotpl8OnboardingWorker $script:directory $Result.operationId;Invoke-Hotpl8Onboarding $script:directory status $Result.operationId}
-function Candidate([string]$Id,[bool]$Enrolled=$false,[string]$Provider='codex'){
-    [pscustomobject]@{id=$Id;provider=$Provider;home=(Join-Path $lab $Id);slot=$Id;label=('Fixture '+$Id);enrolled=$Enrolled;status='ok'}
+function Candidate([string]$Id,[bool]$Enrolled=$false,[string]$Provider='codex',[bool]$Parked=$false){
+    [pscustomobject]@{id=$Id;provider=$Provider;home=(Join-Path $lab $Id);slot=$Id;label=('Fixture '+$Id);enrolled=$Enrolled;parked=$Parked;status='ok'}
 }
 try{
     Check 'zero-state creates the default policy and asks only for provider' {
@@ -80,6 +81,70 @@ try{
         Reject {Invoke-Hotpl8Onboarding $script:directory choose_account $r.operationId '' unknown}
         $r=Invoke-Hotpl8Onboarding $script:directory choose_account $r.operationId '' second;$r=RunFixture $r
         Assert ($r.phase -eq 'ready')
+    }
+    Check 'an account the owner parked is never enrolled, offered or captured again by setup' {
+        $r=BeginFixture parkedonly claude;$script:candidates=@(Candidate rested $false claude $true)
+        $before=$script:completed;$captures=$script:captures;$r=RunFixture $r
+        Assert ($r.phase -eq 'needs_sign_in' -and $script:completed -eq $before -and -not $r.candidates.Count) 'parked account was enrolled or offered'
+        Assert ($script:captures -eq $captures) 'the current sign-in was captured over a parked account'
+        $r=BeginFixture parkedpair codex;$script:candidates=@((Candidate rested $false codex $true),(Candidate fresh))
+        $r=RunFixture $r
+        Assert ($r.phase -eq 'ready' -and $r.account.observed) 'the one unparked account should enroll alone'
+        $r=BeginFixture parkedchoice codex;$script:candidates=@((Candidate rested $false codex $true),(Candidate first),(Candidate second))
+        $r=RunFixture $r
+        Assert ($r.phase -eq 'needs_account_choice' -and $r.candidates.Count -eq 2 -and 'rested' -notin @($r.candidates.id))
+        Reject {Invoke-Hotpl8Onboarding $script:directory choose_account $r.operationId '' rested}
+        $r=BeginFixture parkedinfer '';$script:candidates=@(Candidate rested $false claude $true);$r=RunFixture $r
+        Assert ($r.phase -eq 'needs_provider') 'discovery resolved intent from a parked account'
+    }
+    Check 'setup candidates mark parked accounts by slot and identity, not a reused slot' {
+        $where=Join-Path $lab parkedmark;[void][IO.Directory]::CreateDirectory($where)
+        $policy=Read-Hotpl8Json (Join-Path $root 'policy.example.json');$policy.prefer=@(1)
+        Write-Hotpl8Text (Join-Path $where 'policy.json') ($policy|ConvertTo-Json -Depth 24)
+        $kept=Get-Hotpl8Hash ('kept@example.test|org')
+        Write-Hotpl8Text (Join-Path $where 'parked.json') (([pscustomobject]@{schemaVersion=1;accounts=@(
+            [pscustomobject]@{provider='claude';slot='2';identity=$kept},
+            [pscustomobject]@{provider='claude';slot='4';identity=(Get-Hotpl8Hash 'gone@example.test|org')},
+            [pscustomobject]@{provider='claude';slot='6'})})|ConvertTo-Json -Depth 6)
+        $inventory=[pscustomobject]@{schemaVersion=1;accounts=@(
+            [pscustomobject]@{number=1;email='one@example.test';organizationUuid='org'},
+            [pscustomobject]@{number=2;email='kept@example.test';organizationUuid='org'},
+            [pscustomobject]@{number=3;email='kept@example.test';organizationUuid='org'},
+            [pscustomobject]@{number=4;email='new@example.test';organizationUuid='org'},
+            [pscustomobject]@{number=5;email='five@example.test';organizationUuid='org'},
+            [pscustomobject]@{number=6})}
+        # Dynamic scope: the real candidate reader resolves these fixtures from this block.
+        function Resolve-CswapExecutable {'cswap-fixture'}
+        function Invoke-Hotpl8Process {[pscustomobject]@{exitCode=0;output=($inventory|ConvertTo-Json -Depth 6)}}
+        $found=@(& $script:realCandidates $where claude)
+        $parked=@($found|Where-Object parked|ForEach-Object slot)
+        # 2 and 6 by slot, 3 by identity (cswap renumbered it); 4's slot now holds another account.
+        Assert (($parked -join ',') -eq '2,3,6') ('parked: '+($parked -join ','))
+        Assert (@($found|Where-Object {$_.slot -eq '1' -and $_.enrolled -and -not $_.parked}).Count -eq 1)
+    }
+    Check 'a parked Codex account is its folder and its identity, not a folder another account signed into' {
+        $where=Join-Path $lab parkedcodex;[void][IO.Directory]::CreateDirectory($where)
+        $policy=Read-Hotpl8Json (Join-Path $root 'policy.example.json')
+        Write-Hotpl8Text (Join-Path $where 'policy.json') ($policy|ConvertTo-Json -Depth 24)
+        $named=Join-Path $where 'named';$plain=Join-Path $where 'home';$gone=Join-Path $where 'gone'
+        foreach($folder in $named,(Join-Path $plain '.codex')){[void][IO.Directory]::CreateDirectory($folder)}
+        Write-Hotpl8Text (Join-Path $where 'parked.json') (([pscustomobject]@{schemaVersion=1;accounts=@(
+            [pscustomobject]@{provider='codex';slot='a';home=$named;identity=(Get-Hotpl8Hash 'parked-a')},
+            [pscustomobject]@{provider='codex';slot='b';home=$gone;identity=(Get-Hotpl8Hash 'parked-b')})})|ConvertTo-Json -Depth 6)
+        # Dynamic scope: the real candidate reader resolves these fixtures from this block.
+        function Get-Hotpl8UserHome {$plain}
+        function Read-CodexQuota([string]$AccountHome) {[pscustomobject]@{status='ok';standardTransport=$true;identityKey=(Get-Hotpl8Hash $script:signedIn[$AccountHome])}}
+        $prior=$env:CODEX_HOME;$env:CODEX_HOME=$named
+        try{
+            # Another account signed into the parked folder; the parked one signed in at ~/.codex.
+            $script:signedIn=@{$named='other';(Join-Path $plain '.codex')='parked-b'}
+            $found=@(& $script:realCandidates $where codex)
+            Assert ((@($found|Where-Object parked|ForEach-Object home) -join ',') -eq (Join-Path $plain '.codex')) ('parked: '+(@($found|ForEach-Object {$_.home+'='+$_.parked}) -join ','))
+            # The parked account still in its own folder.
+            $script:signedIn=@{$named='parked-a';(Join-Path $plain '.codex')='other'}
+            $found=@(& $script:realCandidates $where codex)
+            Assert ((@($found|Where-Object parked|ForEach-Object home) -join ',') -eq $named) ('parked: '+(@($found|ForEach-Object {$_.home+'='+$_.parked}) -join ','))
+        }finally{$env:CODEX_HOME=$prior}
     }
     Check 'missing dependencies require a single explicit install authorization' {
         $r=BeginFixture dependency;$script:missing=$true;$before=$script:installs;$r=RunFixture $r
@@ -136,6 +201,19 @@ try{
         Assert ($r.phase -eq 'ready')
         $r=BeginFixture addlogin codex -NewAccount;$script:candidates=@(Candidate old $true);$r=RunFixture $r
         Assert ($r.phase -eq 'needs_sign_in')
+    }
+    Check 'an account whose sign-in has ended is never connected without a sign-in' {
+        # A parked Claude account is unenrolled, so it used to be the lone candidate an
+        # addition picked by itself: reported connected, still unreadable, and no sign-in.
+        foreach($case in @(@{name='parked';add=$true;enrolled=$false;status='relogin_required'},@{name='nocreds';add=$true;enrolled=$false;status='no_credentials'},@{name='lone';add=$false;enrolled=$false;status='relogin_required'},@{name='enrolled';add=$false;enrolled=$true;status='relogin_required'})){
+            $dead=Candidate ('dead-'+$case.name) $case.enrolled claude;$dead.status=$case.status
+            $r=BeginFixture ('signin-'+$case.name) claude -NewAccount:$case.add
+            $script:candidates=@($(if($case.add){Candidate live $true claude}),$dead|Where-Object {$_})
+            $before=$script:completed;$r=RunFixture $r
+            Assert ($r.phase -eq 'needs_sign_in' -and $r.nextActions -contains 'sign_in' -and $script:completed -eq $before) ($case.name+' finished as '+$r.phase)
+        }
+        $before=$script:logins;$r=Invoke-Hotpl8Onboarding $script:directory sign_in $r.operationId;$r=RunFixture $r
+        Assert ($r.phase -eq 'ready' -and $script:logins -eq ($before+1)) 'sign-in did not complete'
     }
     Check 'a duplicate account offers another login in a new native profile' {
         $r=BeginFixture duplicateflow

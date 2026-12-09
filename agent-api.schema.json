@@ -276,7 +276,8 @@
                     "sign_in",
                     "install",
                     "retry",
-                    "cancel"
+                    "cancel",
+                    "submit_code"
                   ]
                 },
                 "operationId": {
@@ -302,6 +303,10 @@
                 },
                 "deviceCode": {
                   "type": "boolean"
+                },
+                "code": {
+                  "type": "string",
+                  "maxLength": 4096
                 }
               }
             }

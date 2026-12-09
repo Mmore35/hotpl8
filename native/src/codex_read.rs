@@ -496,7 +496,7 @@ pub fn read_home_as(home: &str, program: &Result<PathBuf, &'static str>, timeout
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::files::tests::{let_go, scratch};
+    use crate::files::tests::{let_go, scratch, Scratch};
 
     /// The stand-in for Codex that `cargo test` builds from native/examples. It does what
     /// the file `stand-in.txt` in its home says, and writes down what it was started with
@@ -508,11 +508,43 @@ pub mod tests {
         path
     }
 
-    /// A home of this test's own, with what the stand-in is to do there.
-    pub fn home(name: &str, script: &str) -> String {
-        let home = scratch(name);
-        std::fs::write(home.join("stand-in.txt"), script).unwrap();
-        home.to_string_lossy().into_owned()
+    /// A home of this test's own, with what the stand-in is to do there. It reads as the
+    /// home's path and is removed when the test lets go of it, as [`scratch`]'s directory is.
+    /// It is not handed back as a `String`: the directory would be removed on the way out.
+    pub fn home(name: &str, script: &str) -> Home {
+        let directory = scratch(name);
+        std::fs::write(directory.join("stand-in.txt"), script).unwrap();
+        Home { path: directory.to_string_lossy().into_owned(), _directory: directory }
+    }
+
+    pub struct Home {
+        path: String,
+        _directory: Scratch,
+    }
+
+    impl std::ops::Deref for Home {
+        type Target = String;
+        fn deref(&self) -> &String {
+            &self.path
+        }
+    }
+
+    impl AsRef<std::ffi::OsStr> for Home {
+        fn as_ref(&self) -> &std::ffi::OsStr {
+            self.path.as_ref()
+        }
+    }
+
+    impl AsRef<Path> for Home {
+        fn as_ref(&self) -> &Path {
+            self.path.as_ref()
+        }
+    }
+
+    impl std::fmt::Display for Home {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str(&self.path)
+        }
     }
 
     pub const ACCOUNT: &str = r#"{"account":{"type":"chatgpt","email":"fixture-a@example.invalid","planType":"plus"}}"#;

@@ -515,6 +515,19 @@ pub fn provider_account_count(registration: &V) -> R<usize> {
     Ok(filter(&part.g("slots")?.each(), |slot| slot.t())?.len())
 }
 
+/// Whether a provider is in use here: the policy has at least one account of it. A
+/// provider with none, its key missing or its list emptied (parking removes an account
+/// from the policy), is not, and nothing about it is wrong: it is not asked for, read,
+/// routed or reported on. A disabled account is still an account, and keeps it in use.
+pub fn provider_in_use(policy: &V, provider: &str) -> R<bool> {
+    for registration in configured_providers(policy, false)? {
+        if registration.g("id")?.ceq_s(provider)? {
+            return Ok(provider_account_count(&registration)? > 0);
+        }
+    }
+    Ok(false)
+}
+
 /// One account a policy configures.
 pub struct Account {
     pub provider: String,
@@ -687,6 +700,24 @@ mod tests {
         assert_eq!(asked(r#"{"slots":[],"modelMeters":["malformed"]}"#).unwrap_err(), "Invalid provider model mappings.");
         assert_eq!(asked(r#"{"slots":[],"modelMeters":{},"defaultMeter":"codex_bengalfox"}"#).unwrap_err(), "Configured meter is not supported by the provider definition.");
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_provider_is_in_use_only_with_an_account_in_the_policy() {
+        crate::display::packaged_data(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+        let in_use = |policy: &str, provider: &str| provider_in_use(&crate::json::parse(policy, "").ok().unwrap(), provider).ok().unwrap();
+        let codex = |part: &str| format!(r#"{{"schemaVersion":2,"mode":"monitor","prefer":[1],"codex":{part}}}"#);
+        assert!(in_use(&codex(r#"{"slots":[{"id":"a","home":"h","label":"a"}]}"#), "codex"));
+        // A disabled account is an account.
+        assert!(in_use(&codex(r#"{"slots":[{"id":"a","home":"h","label":"a"}],"disabled":["a"]}"#), "codex"));
+        // Every account parked leaves the key and an empty list; neither is in use.
+        assert!(!in_use(&codex(r#"{"slots":[]}"#), "codex"));
+        assert!(!in_use(&codex(r#"{}"#), "codex"));
+        assert!(!in_use(r#"{"schemaVersion":2,"mode":"monitor","prefer":[1]}"#, "codex"));
+        assert!(in_use(r#"{"schemaVersion":2,"mode":"monitor","prefer":[1]}"#, "claude"));
+        assert!(!in_use(r#"{"schemaVersion":2,"mode":"monitor","prefer":[]}"#, "claude"));
+        assert!(!in_use(r#"{"schemaVersion":3,"mode":"monitor","providers":{"codex":{"slots":[]}}}"#, "codex"));
+        assert!(in_use(r#"{"schemaVersion":3,"mode":"monitor","providers":{"codex":{"slots":[{"id":"a","home":"h","label":"a"}]}}}"#, "codex"));
     }
 
     #[test]

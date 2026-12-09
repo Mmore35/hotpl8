@@ -1,6 +1,6 @@
 // Protocol-1 bootstrap copied outside immutable releases. Select ONCE per process;
 // rollback uses the same current.json pointer, including pre-bootstrap releases.
-import { readFileSync, realpathSync, mkdirSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
+import { readFileSync, realpathSync, mkdirSync, writeFileSync, renameSync, unlinkSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -30,9 +30,24 @@ export function selectRelease(config) {
   return { sha: pointer.sha, script: join(release, 'src/t3-codex.mjs') };
 }
 
+// A bridge removes its own record when it exits, but one ended by force (T3 closed, the
+// machine restarted) never does, and the folder grew to thousands. A running bridge
+// rewrites its record every 30 seconds and the readers already count one older than 90
+// seconds as unknown, so a record untouched for ten minutes is a bridge that is gone. One
+// whose heartbeat only paused (the machine slept) writes its record again within 30 seconds.
+const abandoned = 10 * 60 * 1000;
+export function prune(directory, now = Date.now()) {
+  for (const name of readdirSync(directory)) {
+    if (!/^\d+\.json(\.tmp)?$/.test(name)) continue;
+    const path = join(directory, name);
+    try { if (now - statSync(path).mtimeMs > abandoned) unlinkSync(path); } catch { /* another bridge removed it first */ }
+  }
+}
+
 function observe(configPath, sha) {
   const directory = join(dirname(configPath), 'processes');
   mkdirSync(directory, { recursive: true });
+  try { prune(directory); } catch { /* an unread folder never stops a bridge */ }
   const path = join(directory, `${process.pid}.json`);
   const startedAt = new Date(Date.now() - process.uptime() * 1000).toISOString();
   const update = () => {

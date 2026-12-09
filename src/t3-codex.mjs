@@ -13,6 +13,11 @@ const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 // the sub-agent itself. A native that does not say is taken to accept the turn.
 const lineage = thread => ({ parent: thread.parentThreadId || null, direct: thread.canAcceptDirectInput !== false });
 const blockedEnv = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', 'CODEX_SQLITE_HOME', 'OPENAI_BASE_URL'];
+// HotPl8's policy has no Codex account, so it has none to give. Nothing is wrong to check:
+// T3 is told what to do, and the session is never started on a sign-in HotPl8 did not choose.
+const NOT_SET_UP = 'HotPl8 has no Codex account. Add one with `hotpl8 setup`.';
+const told = code => code === 'routing_not_set_up' ? NOT_SET_UP
+  : `HotPl8: ${code}. Check HotPl8 status/refresh and the T3 integration diagnostics.`;
 
 function killTree(proc) {
   if (!proc.pid || proc.exitCode !== null) return;
@@ -171,7 +176,7 @@ export class CodexBridge {
     });
   }
   fail(message, code = 'routing_failed') {
-    if (own(message, 'id')) this.toClient({ id: message.id, error: { code: -32001, message: `HotPl8: ${code}. Check HotPl8 status/refresh and the T3 integration diagnostics.` } });
+    if (own(message, 'id')) this.toClient({ id: message.id, error: { code: -32001, message: told(code) } });
   }
   client(message) {
     if (typeof message.id === 'string' && message.id.startsWith('hotpl8-internal-')) { this.fail(message, 'routing_reserved_id'); return Promise.resolve(); }
@@ -257,7 +262,9 @@ export class CodexBridge {
         catch (err) {
           // Abandoned for an admission, or another reader held the account lock:
           // this validation was skipped, not failed.
-          if (!this.closed && !['routing_cancelled', 'routing_account_busy'].includes(err.code)) this.onRoutingError(/^routing_[a-z_]+$/.test(err.code) ? err.code : 'routing_failed');
+          // Nor is it failed when HotPl8 has no Codex account: there is nothing to fix,
+          // and the next admission tells whoever is waiting on it.
+          if (!this.closed && !['routing_cancelled', 'routing_account_busy', 'routing_not_set_up'].includes(err.code)) this.onRoutingError(/^routing_[a-z_]+$/.test(err.code) ? err.code : 'routing_failed');
         }
       }
     })().finally(() => { this.observing = null; });
@@ -548,7 +555,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     if (config.schemaVersion !== 1 || !config.codex || !config.sharedHome || !config.stateDirectory || !config.powershell) throw error('routing_config_invalid');
     await main(config, process.argv.slice(4));
   } catch (err) {
-    process.stderr.write(`HotPl8: ${/^routing_[a-z_]+$/.test(err.code) ? err.code : 'routing_failed'}\n`);
+    process.stderr.write(err.code === 'routing_not_set_up' ? `${NOT_SET_UP}\n` : `HotPl8: ${/^routing_[a-z_]+$/.test(err.code) ? err.code : 'routing_failed'}\n`);
     process.exitCode = 1;
   }
 }

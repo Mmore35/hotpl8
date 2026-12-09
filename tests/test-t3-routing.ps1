@@ -93,8 +93,18 @@ try{
     $env:OPENAI_API_KEY='fixture';Reject {Ask $request} 'routing_environment_conflict';$env:OPENAI_API_KEY=$null
     Reject {Ask $null ('{"operation":"select","cwd":"'+('c'*16384)+'"}')} 'routing_invalid_request'
     Reject {Ask $null 'select'} 'routing_failed'
+    # Every Codex account parked leaves empty lists and readings that only age: HotPl8 does
+    # not use Codex here, says so, and records nothing, since T3 asks at every start.
+    $slotsKept=$policy.codex.slots;$preferKept=$policy.codex.prefer;$policy.codex.slots=@();$policy.codex.prefer=@();Save 'policy.json' $policy
+    $status.observedAt=$now.AddDays(-30).ToString('o');Save 'status.json' @{providers=@{codex=$status}}
+    Reject {Ask $request} 'routing_not_set_up'
+    Reject {Ask $execRequest} 'routing_not_set_up'
+    $noCodex=@{};foreach($key in $policy.Keys){if($key -ne 'codex'){$noCodex[$key]=$policy[$key]}};Save 'policy.json' $noCodex
+    Reject {Ask $request} 'routing_not_set_up'
+    $policy.codex.slots=$slotsKept;$policy.codex.prefer=$preferKept;Save 'policy.json' $policy
+    $status.observedAt=$now.ToString('o');Save 'status.json' @{providers=@{codex=$status}}
     $refused=@([IO.File]::ReadAllLines((Join-Path $dir 'events.jsonl'))|ForEach-Object{$_|ConvertFrom-Json})
-    Assert ((@($refused|ForEach-Object code) -join ' ') -ceq 'routing_monitor_only routing_automation_paused routing_refresh_failed routing_stale routing_duplicate_identity routing_environment_conflict routing_invalid_request routing_failed') 'each refusal leaves its code and an account that is given leaves nothing'
+    Assert ((@($refused|ForEach-Object code) -join ' ') -ceq 'routing_monitor_only routing_automation_paused routing_refresh_failed routing_stale routing_duplicate_identity routing_environment_conflict routing_invalid_request routing_failed') 'each refusal leaves its code, and an account that is given or no Codex account to give leaves nothing'
     Assert (-not @($refused|Where-Object{@($_.PSObject.Properties).Count -ne 2 -or -not $_.at})) 'a refusal is recorded as its code and the time'
     [IO.File]::Delete((Join-Path $dir 'events.jsonl'))
     $backgroundRequest=[pscustomobject]@{operation='select';intent='rebind';model='fixture-model';previousSlot='b';cwd=$dir}
@@ -183,11 +193,14 @@ try{
     while($rollClock.ElapsedMilliseconds -lt 20000){
         $readClock=[Diagnostics.Stopwatch]::StartNew()
         $current=Invoke-CodexRpc $proc $readClock 2000 (++$rpcId) 'account/read' @{}
-        Assert ($current.account.email -eq 'b@example.invalid') 'active native account is retained during background validation'
+        # A throw, not Assert: this loop runs as many times as the validation takes, and an
+        # Assert here made the passed count differ from run to run (79 to 89).
+        if($current.account.email -ne 'b@example.invalid'){throw 'active native account is retained during background validation'}
         if(Test-Path (Join-Path $dir 'a/quota-observed')){$validatedPeer=$true;break}
         Start-Sleep -Milliseconds 50
     }
     Assert $validatedPeer 'collector publication validates the preferred peer'
+    Assert ($current.account.email -eq 'b@example.invalid') 'active native account is retained during background validation'
     $followClock=[Diagnostics.Stopwatch]::StartNew()
     $follow=Invoke-CodexRpc $proc $followClock 5000 (++$rpcId) 'turn/start' @{threadId='thread-fixture';model='future-chat-model';input=@(@{type='text';text='fixture followup'})}
     Assert ($follow.account -eq 'b' -and $follow.turn.id -eq $turn.turn.id -and $follow.toolExecutions -eq 1) 'followup keeps active account turn and executed effects'

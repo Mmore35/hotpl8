@@ -199,7 +199,12 @@ acceptance, or reserved allowance. See [the design and migration notes](plans/mo
 
 ## Errors and recovery
 
-Errors have fixed `routing_*` codes. `routing_stale` means refresh the collector;
+Errors have fixed `routing_*` codes. `routing_not_set_up` means HotPl8's policy
+has no Codex account, because none was added or every one was parked: T3 is told
+"HotPl8 has no Codex account. Add one with `hotpl8 setup`.", the session is not
+started on any other sign-in, and nothing is recorded in `events.jsonl` or on the
+bridge's error output, since T3 asks at every start and nothing has failed. A
+disabled account is still an account. `routing_stale` means refresh the collector;
 `routing_unavailable` means no validated eligible account was found;
 `routing_binding_changed` requires rechecking enrollment;
 `routing_refresh_failed` requires native authentication inspection;

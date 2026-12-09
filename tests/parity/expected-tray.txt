@@ -1387,6 +1387,26 @@ window:
   Codex Personal [personal]: DISABLED
     codex 10080m: 89% used; reset observed-active
 
+== every Codex account parked
+title: HotPl8 - recent collection completed
+announces: no
+window:
+  CLAUDE: 87% available now (estimate) / 76.8% weekly left; Ready; monitor only
+    Capacity: 87% available now (estimate) / 76.8% weekly left; normal policy
+    Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
+    Next reset: +6.3% available at 2026-09-12T13:23:00.0000000+00:00; assumes no further consumption.
+    Includes reserve allowance.
+  CODEX: No accounts enabled; No accounts enabled; native launches; managed sessions need adoption evidence
+    Capacity: No accounts enabled; normal policy
+    Membership: 0 enabled; 0 disabled; 0 duplicate entries excluded.
+  Weekly headroom is weighted by plan size, not a token budget. Short/model limits determine readiness.
+  Observed: 2026-09-12T11:59:18.0000000+00:00
+  Native launches use the recommendation. Managed host sessions require their own confirmed routing evidence.
+  Claude Everyday: ok
+    5h used: 38%; weekly used: 54%
+  Claude Reserve: ok
+    5h used: 8%; weekly used: 17%
+
 == account enrolled but not observed
 title: HotPl8 - manual / no collector evidence
 announces: no

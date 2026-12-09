@@ -37,7 +37,7 @@
       "floorPercent": 1,
       "drainToZero": false,
       "pollSeconds": 60,
-      "dwellSeconds": 60,
+      "dwellSeconds": 900,
       "advantagePercent": 10
     },
     "capacity": {}
@@ -55,7 +55,7 @@
     "floorPercent": 1,
     "drainToZero": false,
     "pollSeconds": 60,
-    "dwellSeconds": 60,
+    "dwellSeconds": 900,
     "advantagePercent": 10
   },
   "capacity": {},
