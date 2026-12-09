@@ -311,9 +311,13 @@ function Invoke-Hotpl8OnboardingWorker([string]$Directory,[string]$Id) {
         if($op.action -in @('discover','install')){
             $op.candidates=@(Get-Hotpl8OnboardingCandidates $Directory $op.provider)
             $available=@($op.candidates|Where-Object {-not $_.enrolled})
-            if($available.Count -eq 1){$op.selected=$available[0];$op.action='enroll'}
+            # An account whose sign-in has ended cannot be read, so taking it unasked
+            # reports it connected while it stays unreadable and no sign-in is offered.
+            # A parked one counts as unenrolled, so this was the lone candidate taken.
+            $readable={$_.status -notin @('relogin_required','no_credentials','authentication_required')}
+            if($available.Count -eq 1 -and @($available|Where-Object $readable).Count -eq 1){$op.selected=$available[0];$op.action='enroll'}
             elseif($available.Count -gt 1){Set-Hotpl8OnboardingPhase $Directory $op 'needs_account_choice' 'Choose an existing account, or sign into another.';return}
-            elseif($op.candidates.Count -eq 1 -and -not $op.newAccount){$op.selected=$op.candidates[0];$op.action='enroll'}
+            elseif($op.candidates.Count -eq 1 -and -not $op.newAccount -and @($op.candidates|Where-Object $readable).Count -eq 1){$op.selected=$op.candidates[0];$op.action='enroll'}
             elseif(-not $op.newAccount -and $op.provider -eq 'claude' -and $op.candidates.Count -eq 0){
                 $captured=Add-Hotpl8NativeClaudeAccount $Directory $op -Existing
                 if($captured){$op.selected=$captured;$op.action='enroll'}
