@@ -32,6 +32,10 @@ param(
     [string]$InstallDirectory,
     [string]$SourceDigest,
     [string]$RequestJson,
+    # `$json | hotpl8 agent` run inside a PowerShell session (a checkout on PATH) hands the
+    # JSON to this script as pipeline input. An advanced script with no parameter taking
+    # pipeline input rejects it, so this one exists only to accept it; see the agent branch.
+    [Parameter(ValueFromPipeline = $true)][object]$AgentInput,
     [switch]$AllowAgentPause,
     [switch]$AllowAgentOnboarding,
     [string]$OperationId,
@@ -47,6 +51,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# delivery/launch.ps1 hands this process its command line through this variable. What it
+# holds (a request, a sign-in code) is not passed on to the programs started from here.
+# Through .NET, not Remove-Item: a cmdlet here loads its module before the reader's hand-over
+# (tests/test-native.ps1 'the hand-over calls no command that would load a module first').
+[Environment]::SetEnvironmentVariable('HOTPL8_LAUNCH_WORDS', $null)
 try {
     # version, status, explain and tray -Once are answered by the compiled reader, their only
     # implementation. A plain request goes there before anything else is loaded. One with other
@@ -94,7 +103,20 @@ try {
         if(-not $PSBoundParameters.ContainsKey('RequestJson')){
             # Bound memory before parsing. UTF-8 byte size is checked by the shared handler.
             $buffer=New-Object Text.StringBuilder
-            while($buffer.Length -le 65536){$character=[Console]::In.Read();if($character -lt 0){break};[void]$buffer.Append([char]$character)}
+            if($PSBoundParameters.ContainsKey('AgentInput') -and $MyInvocation.ExpectingInput){
+                # In-session pipe: the JSON is pipeline input, and the console would wait on the keyboard.
+                # Under `powershell -File` with redirected stdin nothing is bound here and the bytes stay
+                # on the console for the bounded read below. $input is fetched by name on purpose: a
+                # literal $input in this script made `-File` feed each stdin line through parameter
+                # binding instead, and that failed before this script ran.
+                foreach($line in @($ExecutionContext.SessionState.PSVariable.GetValue('input'))){
+                    if($buffer.Length){[void]$buffer.Append("`n")}
+                    [void]$buffer.Append([string]$line)
+                    if($buffer.Length -gt 65536){break}
+                }
+            }else{
+                while($buffer.Length -le 65536){$character=[Console]::In.Read();if($character -lt 0){break};[void]$buffer.Append([char]$character)}
+            }
             $RequestJson=$buffer.ToString()
         }
         $response=Invoke-Hotpl8AgentJson $RequestJson $StateDirectory
@@ -133,7 +155,7 @@ try {
         'delivery: installed, desired and previous commit; update: follow tested main when enrolled.'
         'preview pr NUMBER: download CI images. Add -Live -TrustRevision FULL_SHA to execute that reviewed PR dashboard with demo accounts.'
         'observe pr NUMBER -TrustRevision FULL_SHA -Scenario FILE [-Baseline MAIN_SHA]: run that reviewed PR''s dashboard beside main with demo accounts, check the scenario''s claim and write a report. Exit 0 PASS, 10 FAIL, 11 not ready yet. See docs/observe-scenarios.md.'
-        'mcp [-AllowAgentPause]: local stdio MCP; read tools only unless pause writes are enabled.'
+        'mcp [-AllowAgentPause] [-AllowAgentOnboarding]: local stdio MCP; read tools only unless pause or onboarding writes are enabled.'
         exit 0
     }
     if($Command -in @('setup','add')){

@@ -114,6 +114,19 @@ if($Operation -in @('activate','recover')){
             }
         }
     }catch{}
+    # Enrollment copies launch.ps1 once (delivery/setup.py), so a fix to it reached no
+    # installation enrolled before it. Each activation brings it to the release's text.
+    # PowerShell reads a script whole before it runs it, so a dashboard open from the old
+    # copy goes on unharmed; the new text lands under another name and is moved in.
+    try{
+        $shippedLaunch=Join-Path $ReleaseDirectory 'delivery/launch.ps1'
+        $installedLaunch=Join-Path $InstallDirectory 'launch.ps1'
+        if((Test-Path -LiteralPath $shippedLaunch -PathType Leaf) -and (Test-Path -LiteralPath $installedLaunch -PathType Leaf) -and (Get-FileHash -LiteralPath $installedLaunch -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $shippedLaunch -Algorithm SHA256).Hash){
+            $staged=$installedLaunch+'.'+[guid]::NewGuid().ToString('N')+'.new'
+            Copy-Item -LiteralPath $shippedLaunch -Destination $staged
+            try{Move-Item -LiteralPath $staged -Destination $installedLaunch -Force}finally{if(Test-Path -LiteralPath $staged){Remove-Item -LiteralPath $staged -Force}}
+        }
+    }catch{}
     $registration=Read-Hotpl8Json (Join-Path $InstallDirectory 'delivery.json')
     if($registration.scheduledJobs){
         # Enrolled native components update through the same verified release.

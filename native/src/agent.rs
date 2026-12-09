@@ -562,9 +562,8 @@ pub mod tests {
     use super::*;
     use crate::dashboard::tests::{NOON, POLICY, STATUS};
     use crate::display::packaged_data;
-    use crate::files::tests::scratch;
+    use crate::files::tests::{scratch, Scratch};
     use std::fs;
-    use std::path::PathBuf;
 
     pub fn noon() -> Dto {
         Dto::parse(NOON).ok().unwrap()
@@ -577,7 +576,7 @@ pub mod tests {
     }
     /// A state directory holding the dashboard's fixture snapshot and its policy, whose
     /// Codex accounts are given the homes a policy must name.
-    pub fn state(name: &str) -> PathBuf {
+    pub fn state(name: &str) -> Scratch {
         packaged_data(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
         set_core(false);
         let directory = scratch(name);

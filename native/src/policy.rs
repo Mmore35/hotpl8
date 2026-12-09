@@ -595,7 +595,9 @@ mod tests {
         extern "system" {
             fn GetShortPathNameW(long: *const u16, short: *mut u16, size: u32) -> u32;
         }
-        let lab = home_path(crate::files::tests::scratch("short-names").to_str().unwrap()).ok().unwrap();
+        // Held for the whole test: a scratch directory is removed when it is let go of.
+        let directory = crate::files::tests::scratch("short-names");
+        let lab = home_path(directory.to_str().unwrap()).ok().unwrap();
         let long = format!(r"{lab}\a long directory name\another long name");
         std::fs::create_dir_all(&long).unwrap();
         let wide: Vec<u16> = long.encode_utf16().chain([0]).collect();

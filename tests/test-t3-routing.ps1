@@ -193,11 +193,14 @@ try{
     while($rollClock.ElapsedMilliseconds -lt 20000){
         $readClock=[Diagnostics.Stopwatch]::StartNew()
         $current=Invoke-CodexRpc $proc $readClock 2000 (++$rpcId) 'account/read' @{}
-        Assert ($current.account.email -eq 'b@example.invalid') 'active native account is retained during background validation'
+        # A throw, not Assert: this loop runs as many times as the validation takes, and an
+        # Assert here made the passed count differ from run to run (79 to 89).
+        if($current.account.email -ne 'b@example.invalid'){throw 'active native account is retained during background validation'}
         if(Test-Path (Join-Path $dir 'a/quota-observed')){$validatedPeer=$true;break}
         Start-Sleep -Milliseconds 50
     }
     Assert $validatedPeer 'collector publication validates the preferred peer'
+    Assert ($current.account.email -eq 'b@example.invalid') 'active native account is retained during background validation'
     $followClock=[Diagnostics.Stopwatch]::StartNew()
     $follow=Invoke-CodexRpc $proc $followClock 5000 (++$rpcId) 'turn/start' @{threadId='thread-fixture';model='future-chat-model';input=@(@{type='text';text='fixture followup'})}
     Assert ($follow.account -eq 'b' -and $follow.turn.id -eq $turn.turn.id -and $follow.toolExecutions -eq 1) 'followup keeps active account turn and executed effects'

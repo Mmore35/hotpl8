@@ -513,7 +513,7 @@ pub fn started(arguments: &[OsString]) -> Result<bool, String> {
 pub mod tests {
     use super::*;
     use crate::codex_read::Auth;
-    use crate::files::tests::{let_go, scratch};
+    use crate::files::tests::{let_go, scratch, Scratch};
     use std::cell::{Cell, RefCell};
 
     const NOON: &str = "2026-10-07T12:00:00.0000000+00:00";
@@ -531,7 +531,7 @@ pub mod tests {
     /// each test says what a read answers. It is noon throughout, and time passes only as
     /// the route pauses or a read says it took. A launch is tried at the same accounts.
     pub struct Lab {
-        pub directory: PathBuf,
+        pub directory: Scratch,
         spent: Cell<i64>,
         conflicted: Cell<bool>,
         pub policy: V,
