@@ -7,7 +7,7 @@
 
 use crate::activity::add_action_event;
 use crate::automation::{action_block, add_attempt, hold, pause};
-use crate::claude::{claude_provider_decision, claude_selection, margin_7d_for, model_block, test_ok, Accounts};
+use crate::claude::{claude_provider_decision, claude_selection, margin_7d_for, model_block, test_ok, Accounts, FLIP_BACK_HOLD_S};
 use crate::contract::provider_account;
 use crate::control::{action_authorization, control_generation, provider_action_context};
 use crate::cswap;
@@ -400,15 +400,22 @@ pub fn claude_tick(request: &Request) -> R<Option<Collected>> {
     // is out of the running while late, so the one other account can be the only choice
     // left; judged by its last reading the account in use would be kept, and the next good
     // reading would move the work straight back. Too old to judge by, or saying itself
-    // that the work should move, the reading leaves selection as it was.
+    // that the work should move, the reading leaves selection as it was. Late includes
+    // cswap's `token_expired`: the access token of the account in use expires every few
+    // hours, and cswap says so until its next pass renews it. Judged by its last reading,
+    // the account in use also keeps the hold on moving back to the account just left
+    // (`claude_selection`).
+    let mut held_back = selection.held_back;
     if target.is_some_and(|target| target != active) {
         if let Some((young, ageless)) = last_reading(&acc.get(active), active, &plans, policy, now, max_age)? {
             let mut judged = Accounts::default();
             for n in &prefer {
                 judged.put(*n, if *n == active { young.clone() } else { acc.get(*n) });
             }
-            if claude_selection(&ageless, &prefer, &judged, active, now, &critical_prior)?.target.is_null() {
+            let judged = claude_selection(&ageless, &prefer, &judged, active, now, &critical_prior)?;
+            if judged.target.is_null() {
                 target = None;
+                held_back = judged.held_back;
             }
         }
     }
@@ -445,6 +452,7 @@ pub fn claude_tick(request: &Request) -> R<Option<Collected>> {
     };
 
     let mut switched = false;
+    let was = active;
     if let Some(target) = target.filter(|target| actions.switching && *target != active && hold.is_none()) {
         if authorized(active, "rebind", target)? {
             let moved = process::run(&cswap, &["switch", &target.to_string()], 20_000)?;
@@ -462,6 +470,18 @@ pub fn claude_tick(request: &Request) -> R<Option<Collected>> {
     critical.set("selected", active.to_string().into())?;
     let selected_at = critical_prior.g("selectedAt")?;
     critical.set("selectedAt", if switched || !selected_at.t()? { now.o().into() } else { selected_at })?;
+    // The account this collection left, kept while the binding stays as recorded: a switch
+    // made outside HotPl8 makes it no one's to hold back from.
+    let left = if switched {
+        V::from(was.to_string())
+    } else if critical_prior.g("selected")?.sv()?.ceq_s(&active.to_string())? {
+        critical_prior.g("left")?
+    } else {
+        V::Null
+    };
+    if !left.is_null() {
+        critical.add_member("left", left, true)?;
+    }
     files::write_json(&state.join("critical-claude.json"), &critical, 6)?;
     let critical_active = critical.g("active")?.t()?;
 
@@ -955,12 +975,15 @@ pub fn claude_tick(request: &Request) -> R<Option<Collected>> {
         }
     }
 
+    let held_why = format!("retained current account: the account just left is held back for {} minutes", FLIP_BACK_HOLD_S / 60.0);
     let why = if hold.is_some() {
         "switch held"
     } else if !actions.switching {
         "switching disabled"
     } else if switched {
         "switched to higher ranked eligible account"
+    } else if held_back {
+        held_why.as_str()
     } else {
         "retained current account"
     };
@@ -1679,11 +1702,11 @@ pub(crate) mod tests {
         }
         lab.list(&three(1, [0.0, 17.0, 21.0], 0));
         told.shown("enter", &p, &rotating, false);
-        // A one-minute dwell prevents an immediate bounce.
+        // A fifteen-minute dwell prevents an immediate bounce.
         lab.list(&three(3, [0.0, 17.0, 16.0], 0));
         told.shown("dwell", &p, &rotating, false);
         let kept = json::read_or_null(&rotating.join("critical-claude.json"));
-        kept.set("selectedAt", "2026-10-06T11:58:00.0000000+00:00".into()).ok().unwrap();
+        kept.set("selectedAt", "2026-10-06T11:44:00.0000000+00:00".into()).ok().unwrap();
         files::write_json(&rotating.join("critical-claude.json"), &kept, 6).ok().unwrap();
         told.shown("after dwell", &p, &rotating, false);
         // Exhaustion does not wait for the dwell.
@@ -2062,11 +2085,128 @@ pub(crate) mod tests {
         assert_eq!(switches("late-fresh", read_aged(1, EMAIL_ONE, "ok", 30, 20)), Vec::<String>::new());
         assert_eq!(switches("late-stale", read_aged(1, EMAIL_ONE, "ok", 1000, 20)), Vec::<String>::new());
         assert_eq!(switches("late-unavailable", read_aged(1, EMAIL_ONE, "unavailable", 60, 20)), Vec::<String>::new());
+        // cswap renews the token of the account in use every few hours, and says
+        // `token_expired` until it has. That is a late reading, not a lost account.
+        assert_eq!(switches("late-token-expired", read_aged(1, EMAIL_ONE, "token_expired", 60, 20)), Vec::<String>::new());
+        assert_eq!(switches("late-token-expired-spent", read_aged(1, EMAIL_ONE, "token_expired", 60, 90)), vec!["switch 2"]);
         assert_eq!(switches("late-too-old", read_aged(1, EMAIL_ONE, "ok", 2000, 20)), vec!["switch 2"]);
         assert_eq!(switches("late-spent", read_aged(1, EMAIL_ONE, "ok", 1000, 90)), vec!["switch 2"]);
         // An Ultra account, read with no five-hour window, is held the same way.
         assert_eq!(switches("late-ultra-stale", account_read(1, EMAIL_ONE, 1000, WEEK)), Vec::<String>::new());
         assert_eq!(switches("late-ultra-unavailable", account_withheld(1, EMAIL_ONE, 60, WEEK)), Vec::<String>::new());
+    }
+
+    /// A collection that moved the work away from an account does not move it back for
+    /// half an hour while the account it moved to is still eligible, now or by a last
+    /// reading that is only late: each switch drops the running session's earlier thinking
+    /// and rebuilds the prompt cache, so a move undone minutes later pays twice for nothing.
+    /// An account in use that is used up is still left at once, a move back to a better tier
+    /// is not held, and a switch made by hand holds nothing back.
+    #[test]
+    fn the_work_is_not_moved_back_to_the_account_it_just_left() {
+        const EMAIL_THREE: &str = "three@example.invalid";
+        let row = |email: &str| format!(r#"{{"identityKey":"{}","observedAt":"2026-10-06T11:58:00.0000000+00:00","nextAttemptAt":"2026-10-07T12:00:00.0000000+00:00","status":"detected","profile":"claude-max-20x"}}"#, crate::sha256::hash(&format!("{email}|")));
+        let duo = format!(r#"{{"schemaVersion":1,"accounts":{{"1":{},"2":{}}}}}"#, row(EMAIL_ONE), row(EMAIL_TWO));
+        let trio = format!(r#"{{"schemaVersion":1,"accounts":{{"1":{},"2":{},"3":{}}}}}"#, row(EMAIL_ONE), row(EMAIL_TWO), row(EMAIL_THREE));
+        // Account 1 resets soonest and 3 last, so soonest-reset prefers 1, then 2, then 3,
+        // whenever it can judge them.
+        let other = |number: i32, email: &str, status: &str, five: i32, resets: &str| {
+            let usage = format!(r#"{{"fiveHour":{{"pct":{five},"resetsAt":"2026-10-06T{resets}:00.0000000+00:00"}},"sevenDay":{{"pct":30,"resetsAt":"2026-10-11T12:00:00.0000000+00:00"}}}}"#);
+            if status == "ok" {
+                format!(r#"{{"number":{number},"email":"{email}","usageStatus":"ok","usageAgeSeconds":30,"usage":{usage}}}"#)
+            } else {
+                format!(r#"{{"number":{number},"email":"{email}","usageStatus":"{status}","usage":null,"lastGoodUsage":{usage},"lastGoodAgeSeconds":60}}"#)
+            }
+        };
+        let two = |five: i32| other(2, EMAIL_TWO, "ok", five, "16:30");
+        let three = || other(3, EMAIL_THREE, "ok", 10, "18:00");
+        let listed = |active: i32, accounts: &[String]| format!(r#"{{"schemaVersion":1,"activeAccountNumber":{active},"accounts":[{}]}}"#, accounts.join(","));
+        let (p, p3) = (policy(DUO), policy(&with(&with(DUO, "[1,2]", "[1,2,3]"), r#""2":"Small""#, r#""2":"Small","3":"Spare""#)));
+        // The status reason of the last collection `run` made.
+        let reason = std::cell::RefCell::new(String::new());
+        let run = |name: &str, policy: &V, plans: &str, steps: &[(i64, String)]| -> Vec<Vec<String>> {
+            let lab = Lab::new(name);
+            std::fs::write(lab.state.join("claude-plans.json"), plans).unwrap();
+            let mut seen = Vec::new();
+            for (later, list) in steps {
+                let before = lab.calls().len();
+                lab.later.set(*later);
+                lab.list(list);
+                let status = lab.tick_in(&lab.state, policy, false).ok().unwrap().unwrap().payload;
+                *reason.borrow_mut() = text(&status, "decision.reason");
+                seen.push(lab.calls().into_iter().skip(before).filter(|call| call.starts_with("switch")).collect());
+            }
+            lab.done();
+            seen
+        };
+        let held = r#""retained current account: the account just left is held back for 30 minutes""#;
+        let none = Vec::<String>::new;
+        let switch = |slot: &str| vec![format!("switch {slot}")];
+        // A reading of account 1 too old to judge by moves the work to 2. Read again a
+        // minute later, 1 would be chosen; it is not, until half an hour has passed.
+        let (old, fresh) = (read_aged(1, EMAIL_ONE, "ok", 2000, 20), read_aged(1, EMAIL_ONE, "ok", 30, 20));
+        let moved = (0, listed(1, &[old.clone(), two(10)]));
+        let back = |later: i64| (later, listed(2, &[fresh.clone(), two(10)]));
+        assert_eq!(run("flip-back-held", &p, &duo, &[moved.clone(), back(60), back(29 * 60)]), [switch("2"), none(), none()]);
+        assert_eq!(*reason.borrow(), held);
+        assert_eq!(run("flip-back-after-hold", &p, &duo, &[moved.clone(), back(60), back(31 * 60)]), [switch("2"), none(), switch("1")]);
+        // Account 2 used up inside the half hour is left at once.
+        let spent = (60, listed(2, &[fresh.clone(), two(100)]));
+        assert_eq!(run("flip-back-spent", &p, &duo, &[moved.clone(), spent]), [switch("2"), switch("1")]);
+        // Account 2 only late (its token being renewed, or a 429) is still eligible by its
+        // last reading, so the move back is held as well.
+        for status in ["token_expired", "unavailable"] {
+            let late = (60, listed(2, &[fresh.clone(), other(2, EMAIL_TWO, status, 10, "16:30")]));
+            assert_eq!(run(&format!("flip-back-late-{status}"), &p, &duo, &[moved.clone(), late]), [switch("2"), none()], "{status}");
+            assert_eq!(*reason.borrow(), held, "{status}");
+        }
+        // A move to a better tier is not held: back to work account 1 from reserve 2 once 1
+        // has room again, or to a healthy 1 from a 2 whose week has turned low.
+        let reserve = policy(&with(DUO, r#""reserve":[]"#, r#""reserve":[2]"#));
+        let used_up = (0, listed(1, &[read_aged(1, EMAIL_ONE, "ok", 30, 100), two(10)]));
+        assert_eq!(run("flip-back-from-reserve", &reserve, &duo, &[used_up, back(60)]), [switch("2"), switch("1")]);
+        let low_week = other(2, EMAIL_TWO, "ok", 10, "16:30").replace(r#""sevenDay":{"pct":30"#, r#""sevenDay":{"pct":85"#);
+        let degraded = (60, listed(2, &[fresh.clone(), low_week]));
+        assert_eq!(run("flip-back-from-degraded", &p, &duo, &[moved.clone(), degraded]), [switch("2"), switch("1")]);
+        // On 2 without HotPl8 having moved it there, nothing is held back from 1.
+        let at_two = (0, listed(2, &[old.clone(), two(10)]));
+        assert_eq!(run("flip-back-by-hand", &p, &duo, &[at_two, back(60)]), [none(), switch("1")]);
+        // Moved from 1 to 2, then by hand to 3: the move to 1 is not a move back, whether
+        // it comes at once or after a collection that kept 3.
+        let moved = (0, listed(1, &[old.clone(), two(10), three()]));
+        let on_three = |later: i64| (later, listed(3, &[fresh.clone(), two(10), three()]));
+        assert_eq!(run("flip-back-hand-to-three", &p3, &trio, &[moved.clone(), on_three(60)]), [switch("2"), switch("1")]);
+        let kept = (60, listed(3, &[old.clone(), two(100), three()]));
+        assert_eq!(run("flip-back-kept-three", &p3, &trio, &[moved, kept, on_three(120)]), [switch("2"), none(), switch("1")]);
+    }
+
+    /// While the move back is held, the overview and the agent interface name the account
+    /// the collector keeps, read from the status it wrote, and the status says why.
+    #[test]
+    fn the_overview_and_the_agent_interface_keep_the_hold_too() {
+        let row = |email: &str| format!(r#"{{"identityKey":"{}","observedAt":"2026-10-06T11:58:00.0000000+00:00","nextAttemptAt":"2026-10-07T12:00:00.0000000+00:00","status":"detected","profile":"claude-max-20x"}}"#, crate::sha256::hash(&format!("{email}|")));
+        let two = r#"{"number":2,"email":"two@example.invalid","usageStatus":"ok","usageAgeSeconds":30,"usage":{"fiveHour":{"pct":10,"resetsAt":"2026-10-06T16:30:00.0000000+00:00"},"sevenDay":{"pct":30,"resetsAt":"2026-10-11T12:00:00.0000000+00:00"}}}"#;
+        let listed = |active: i32, age: i32| format!(r#"{{"schemaVersion":1,"activeAccountNumber":{active},"accounts":[{},{two}]}}"#, read_aged(1, EMAIL_ONE, "ok", age, 20));
+        let p = policy(DUO);
+        let lab = Lab::new("flip-back-views");
+        std::fs::write(lab.state.join("claude-plans.json"), format!(r#"{{"schemaVersion":1,"accounts":{{"1":{},"2":{}}}}}"#, row(EMAIL_ONE), row(EMAIL_TWO))).unwrap();
+        lab.list(&listed(1, 2000));
+        lab.tick_in(&lab.state, &p, false).ok().unwrap();
+        lab.later.set(60);
+        lab.list(&listed(2, 30));
+        let status = lab.tick_in(&lab.state, &p, false).ok().unwrap().unwrap().payload;
+        assert_eq!(lab.calls(), ["switch 2"]);
+        assert_eq!(text(&status, "critical.left"), r#""1""#);
+        assert_eq!(text(&status, "decision.reason"), r#""retained current account: the account just left is held back for 30 minutes""#);
+        let now = Dto::parse(NOON).ok().unwrap().plus_seconds(60).ok().unwrap();
+        crate::display::packaged_data(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+        let overview = crate::overview::provider_overview(&status, &p, now).unwrap_or_else(|stop| panic!("{}", stop.message()));
+        assert_eq!(text(&overview, "claude.selected"), "2");
+        std::fs::write(lab.state.join("policy.json"), DUO).unwrap();
+        std::fs::write(lab.state.join("status.json"), json::compact(&status, 24).ok().unwrap()).unwrap();
+        let ready = crate::agent::answer("readiness", &lab.state, "claude", "", now).ok().unwrap();
+        assert_eq!((text(&ready, "data.proposedSlot"), text(&ready, "data.requiresSelection")), (r#""2""#.to_string(), "false".to_string()), "{}", json::compact(&ready, 24).ok().unwrap());
+        lab.done();
     }
 
     /// cswap lists the account in use `token_expired` while its sign-in token is within five

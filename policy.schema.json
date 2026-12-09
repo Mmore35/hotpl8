@@ -314,7 +314,7 @@
             "dwellSeconds": {
               "type": "number",
               "minimum": 60,
-              "maximum": 300
+              "maximum": 3600
             }
           }
         }
@@ -481,7 +481,7 @@
         "dwellSeconds": {
           "type": "number",
           "minimum": 60,
-          "maximum": 300
+          "maximum": 3600
         }
       }
     },
@@ -907,7 +907,7 @@
                 "dwellSeconds": {
                   "type": "number",
                   "minimum": 60,
-                  "maximum": 300
+                  "maximum": 3600
                 }
               }
             }
@@ -1136,7 +1136,7 @@
                 "dwellSeconds": {
                   "type": "number",
                   "minimum": 60,
-                  "maximum": 300
+                  "maximum": 3600
                 }
               }
             }

@@ -5,6 +5,13 @@ use crate::ps::*;
 use crate::time::Dto;
 use std::cmp::Ordering;
 
+/// How long a critical choice is kept before a better balance may replace it, unless the
+/// policy says otherwise. Balances read a minute apart jitter by a point or two, and every
+/// switch silently drops the running session's earlier thinking and rebuilds the prompt
+/// cache, so a minute-scale dwell bought nothing but churn. An account in use that is no
+/// longer eligible is still replaced at once.
+const DWELL_SECONDS: f64 = 900.0;
+
 /// Get-Hotpl8CriticalSetting
 #[track_caller]
 pub fn critical_setting(part: &V, name: &str, default: f64) -> R<f64> {
@@ -48,11 +55,13 @@ pub fn assert_critical_policy(part: &V) -> R<()> {
     if critical_setting(part, "floorPercent", 1.0)? > critical_setting(part, "enterPercent", 20.0)? {
         return fail("Critical floor exceeds entry.");
     }
-    for key in ["pollSeconds", "dwellSeconds"] {
-        let value = c.g(key)?;
-        if !value.is_null() && (!value.is_number() || value.lt_i(60)? || value.gt_i(300)?) {
-            return fail("Critical timing must be 60-300 seconds.");
-        }
+    let poll = c.g("pollSeconds")?;
+    if !poll.is_null() && (!poll.is_number() || poll.lt_i(60)? || poll.gt_i(300)?) {
+        return fail("Critical timing must be 60-300 seconds.");
+    }
+    let dwell = c.g("dwellSeconds")?;
+    if !dwell.is_null() && (!dwell.is_number() || dwell.lt_i(60)? || dwell.gt_i(3600)?) {
+        return fail("Critical dwell must be 60-3600 seconds.");
     }
     Ok(())
 }
@@ -118,7 +127,7 @@ pub fn critical_decision(accounts: &[V], part: &V, previous_id: &str, state: &V,
             }
             let before = amount(&prior[0])?;
             let after = amount(&best)?;
-            if age < critical_setting(part, "dwellSeconds", 60.0)?
+            if age < critical_setting(part, "dwellSeconds", DWELL_SECONDS)?
                 || after.lt(&before.mul(&V::Dbl(1.0 + critical_setting(part, "advantagePercent", 10.0)? / 100.0))?)?
             {
                 selected = previous.clone();
@@ -166,5 +175,46 @@ mod tests {
         let decision = critical_decision(&accounts, &part, "", &V::Null, now).ok().unwrap();
         assert_eq!(crate::json::write(&decision.g("basis").ok().unwrap(), 0).ok().unwrap(), r#""usable capacity""#);
         assert_eq!(decision.g("ranked").ok().unwrap().each().iter().map(|id| id.s().ok().unwrap()).collect::<Vec<String>>(), ["1", "2"]);
+    }
+
+    /// With no dwell in the policy, an emergency choice is kept for fifteen minutes against
+    /// a better balance elsewhere, so readings that jitter do not move the work back and
+    /// forth. An account in use that is used up is left at once, and a policy's own dwell
+    /// still decides. Past the dwell, a change still needs a tenth more than is held.
+    #[test]
+    fn an_emergency_choice_is_kept_fifteen_minutes_unless_its_account_is_used_up() {
+        set_core(false);
+        let now = Dto::parse("2026-11-13T12:00:00.0000000+00:00").ok().unwrap();
+        let accounts = |held: f64, other: f64| {
+            [("1", held), ("2", other)]
+                .map(|(slot, left)| parse(&format!(r#"{{"slot":"{slot}","gross":null,"blocked":false,"reserve":false,"fresh":true,"scaled":false,"bindingRemaining":{left}}}"#), "").ok().unwrap())
+        };
+        let chosen = |part: &str, held: f64, other: f64, minutes: i64| {
+            let state = parse(&format!(r#"{{"active":true,"selected":"1","selectedAt":"{}"}}"#, now.plus_seconds(-60 * minutes).ok().unwrap().o()), "").ok().unwrap();
+            let decision = critical_decision(&accounts(held, other), &parse(part, "").ok().unwrap(), "1", &state, now).ok().unwrap();
+            (decision.g("selected").ok().unwrap().s().ok().unwrap(), decision.g("reason").ok().unwrap().s().ok().unwrap())
+        };
+        let unset = r#"{"critical":{"enabled":true}}"#;
+        let kept = ("1".to_string(), "retained to avoid churn".to_string());
+        let moved = ("2".to_string(), "largest remaining allowance".to_string());
+        assert_eq!(chosen(unset, 10.0, 20.0, 5), kept);
+        assert_eq!(chosen(unset, 10.0, 20.0, 14), kept);
+        assert_eq!(chosen(unset, 10.0, 20.0, 16), moved);
+        assert_eq!(chosen(unset, 0.0, 20.0, 5), moved);
+        assert_eq!(chosen(r#"{"critical":{"enabled":true,"dwellSeconds":60}}"#, 10.0, 20.0, 5), moved);
+        assert_eq!(chosen(unset, 10.0, 11.5, 16), moved);
+        assert_eq!(chosen(unset, 10.0, 10.5, 16), kept);
+    }
+
+    /// A policy may set the dwell anywhere from a minute to an hour; the poll keeps its
+    /// own one-to-five-minute range.
+    #[test]
+    fn a_dwell_of_up_to_an_hour_is_accepted() {
+        let said = |critical: &str| assert_critical_policy(&parse(&format!(r#"{{"critical":{critical}}}"#), "").ok().unwrap()).err().map(|stop| stop.message());
+        assert_eq!(said(r#"{"dwellSeconds":60}"#), None);
+        assert_eq!(said(r#"{"dwellSeconds":3600}"#), None);
+        assert_eq!(said(r#"{"dwellSeconds":59}"#).as_deref(), Some("Critical dwell must be 60-3600 seconds."));
+        assert_eq!(said(r#"{"dwellSeconds":3601}"#).as_deref(), Some("Critical dwell must be 60-3600 seconds."));
+        assert_eq!(said(r#"{"pollSeconds":301}"#).as_deref(), Some("Critical timing must be 60-300 seconds."));
     }
 }
