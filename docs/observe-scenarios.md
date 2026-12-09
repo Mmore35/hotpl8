@@ -217,7 +217,11 @@ folder `-Report` names when the runner is called directly:
 | `frames/SIDE/STEP/CAPTURE.txt` | Every capture, `.json` for `status-json` and `tray`, with lab and release paths hidden |
 | `frames/SIDE/ticks/` | With `ticks`, what each wake left: `tickN-status.json`, `tickN-collector.json`, `tickN-events.txt`, `tickN-printed.txt`, `cswap-calls.txt` |
 
-`previews/pr-NUMBER/SHA/observed.json` records the last verdict for that revision. The
+`previews/pr-NUMBER/SHA/observed.json` records the last verdict for that revision, and what
+it rests on for a reader that cannot open the report: `change`, `ticks` (how many times each
+side's collector woke, 0 without ticks), `discriminating` (how many checks expect the two sides
+to differ, the ones that could fail on main) and `scenarioSha256`; null when the report could
+not be read. The
 command prints `{"state":"observed","verdict":...,"report":...}` as its last line, or
 `{"state":"blocked","reason":...}` with status 11.
 
