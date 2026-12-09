@@ -23,7 +23,7 @@ fn batch_line(arguments: &[&str]) -> bool {
     match arguments {
         ["list", "--json"] => true,
         ["switch", account] => number(account),
-        ["run", account, "--", "claude", "--model", "haiku", "--strict-mcp-config", "-p", "."] => number(account),
+        ["run", account, "--", "--model", "haiku", "--strict-mcp-config", "-p", "."] => number(account),
         _ => false,
     }
 }
@@ -225,7 +225,8 @@ mod tests {
     #[test]
     fn a_shim_takes_only_the_fixed_words() {
         assert!(batch_line(&["list", "--json"]));
-        assert!(batch_line(&["run", "3", "--", "claude", "--model", "haiku", "--strict-mcp-config", "-p", "."]));
+        assert!(batch_line(&["run", "3", "--", "--model", "haiku", "--strict-mcp-config", "-p", "."]));
+        assert!(!batch_line(&["run", "3", "--", "claude", "--model", "haiku", "--strict-mcp-config", "-p", "."]));
         assert!(!batch_line(&["switch", "1 & calc"]));
         assert!(!batch_line(&["switch", ""]));
         assert!(!batch_line(&["list"]));

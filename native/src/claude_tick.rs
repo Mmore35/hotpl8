@@ -1770,7 +1770,7 @@ pub(crate) mod tests {
                     assert!(!state.join("attempt-budget.json").exists(), "{case}");
                     continue;
                 }
-                assert_eq!(pings, ["run 1 -- claude --model haiku --strict-mcp-config -p ."], "{case}");
+                assert_eq!(pings, ["run 1 -- --model haiku --strict-mcp-config -p ."], "{case}");
                 assert!(!truthy(&collected.payload, "slots.0.actionBlock"), "{case}");
                 // Which of the two requests it was is in what the collection wrote down.
                 let request = json::read_or_null(&state.join("warm-state.json"));
