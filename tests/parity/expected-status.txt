@@ -1072,6 +1072,23 @@ Codex: next launch = unavailable |  | observed
   Personal [personal] disabled | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 7d 11% remaining; reset 09-13 06:00 +00:00 (observed-active) | warm: 
 
+== every Codex account parked
+CLAUDE: 87% available now (estimate) / 76.8% weekly left; Ready; monitor only
+  Capacity: 87% available now (estimate) / 76.8% weekly left; normal policy
+  Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
+  Next reset: +6.3% available at 2026-09-12T13:23:00.0000000+00:00; assumes no further consumption.
+  Includes reserve allowance.
+CODEX: No accounts enabled; No accounts enabled; native launches; managed sessions need adoption evidence
+  Capacity: No accounts enabled; normal policy
+  Membership: 0 enabled; 0 disabled; 0 duplicate entries excluded.
+Weekly headroom is weighted by plan size, not a token budget. Short/model limits determine readiness.
+HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
+recent collection completed
+Claude: active slot 1 | 
+  Everyday [1] 5h 62% remaining | 7d 46% remaining | ok
+  Reserve [2] 5h 92% remaining | 7d 83% remaining | ok
+Codex: no accounts.
+
 == account enrolled but not observed
 CLAUDE: 87% available now (estimate); Ready; monitor only
   Capacity: 87% available now (estimate); normal policy

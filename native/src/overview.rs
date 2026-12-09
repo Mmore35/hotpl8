@@ -9,7 +9,7 @@ use crate::insights::health;
 use crate::observation::claude_observation;
 use crate::policy::switching;
 use crate::ps::*;
-use crate::registry::{configured_providers, provider_driver, provider_view};
+use crate::registry::{configured_providers, provider_driver, provider_in_use, provider_view};
 use crate::time::Dto;
 use crate::{cat, hash, obj};
 
@@ -34,7 +34,8 @@ fn count(length: usize) -> R<i32> {
 }
 
 /// Get-Hotpl8NativeOverview for its one family: the value it files under that name.
-fn native_overview(snapshot: &V, policy: &V, now: Dto, family: &str) -> R<V> {
+/// `in_use` says the policy has an account of the provider (`provider_in_use`).
+fn native_overview(snapshot: &V, policy: &V, now: Dto, family: &str, in_use: bool) -> R<V> {
     let claude = family == "claude";
     let part = if claude { policy.clone() } else { policy.g("codex")? };
     let configured = held(if claude {
@@ -267,7 +268,9 @@ fn native_overview(snapshot: &V, policy: &V, now: Dto, family: &str) -> R<V> {
     if sign_in > 0 {
         availability += "; sign-in needed";
     }
-    if !["manual / no collector evidence", "recent collection completed", "collecting"].contains(&health.as_str()) {
+    // A provider not in use here is not collected, so how its collection went says nothing:
+    // a reading kept from before its last account was parked would only age into "stale".
+    if in_use && !["manual / no collector evidence", "recent collection completed", "collecting"].contains(&health.as_str()) {
         availability = cat!(availability, "; ", health);
     }
     let immediate = provider_capacity(snapshot, &part, family, now, meter, true)?;
@@ -314,7 +317,7 @@ pub fn provider_overview(snapshot: &V, policy: &V, now: Dto) -> R<V> {
     for r in configured_providers(&policy, true)? {
         let id = r.g("id")?.s()?;
         let view = provider_view(snapshot, &policy, &id, &[])?;
-        let value = native_overview(&view.g("snapshot")?, &view.g("policy")?, now, &view.g("provider")?.s()?)?;
+        let value = native_overview(&view.g("snapshot")?, &view.g("policy")?, now, &view.g("provider")?.s()?, provider_in_use(&policy, &id)?)?;
         value.add_member("name", r.g("name")?, true)?;
         value.add_member("driver", r.g("driver")?, true)?;
         result.add_member(&id, value, true)?;
@@ -554,6 +557,33 @@ mod tests {
         let gone = claude("2026-10-06T11:58:00.0000000+00:00");
         assert_eq!(said(&gone, "availability"), r#""Readings stale - refresh""#);
         assert_eq!(said(&gone.g("members").ok().unwrap().each()[0], "reason"), r#""stale""#);
+    }
+
+    /// The collector stops reading a provider whose last account was parked; how its last
+    /// collection went is said only of a provider that is still in use.
+    #[test]
+    fn a_provider_with_no_account_has_no_collection_to_report() {
+        set_core(false);
+        crate::display::packaged_data(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+        let now = Dto::parse("2026-10-06T12:00:00.0000000+00:00").ok().unwrap();
+        // A collection that completed a minute ago, and a Codex reading left from October 1.
+        let snapshot = parse(
+            r#"{"generatedAt":"2026-10-06T11:59:00.0000000+00:00","active":1,"slots":[],"collector":{"startedAt":"2026-10-06T11:58:50.0000000+00:00","completedAt":"2026-10-06T11:59:00.0000000+00:00","status":"ok","providers":{"codex":{"status":"ok","lastSuccessAt":"2026-10-01T12:00:00.0000000+00:00"}}},"providers":{"codex":{"observedAt":"2026-10-01T12:00:00.0000000+00:00","slots":[]}}}"#,
+            "",
+        )
+        .ok()
+        .unwrap();
+        let availability = |codex: &str| {
+            let policy = parse(&format!(r#"{{"prefer":[1],"reserve":[],"mode":"monitor","margin5h":25,"margin7d":20,"hysteresis":10,"labels":{{"1":"One"}}{codex}}}"#), "").ok().unwrap();
+            let overview = provider_overview(&snapshot, &policy, now).ok().unwrap();
+            overview.g("codex").ok().unwrap().g("availability").ok().unwrap().s().ok().unwrap()
+        };
+        let part = |slots: &str, disabled: &str| format!(r#","codex":{{"slots":[{slots}],"prefer":[],"reserve":[],"order":"soonest-reset","defaultMeter":"codex","disabled":[{disabled}]}}"#);
+        // Every account parked, or no Codex part at all.
+        assert_eq!(availability(&part("", "")), "No accounts enabled");
+        assert_eq!(availability(""), "No accounts enabled");
+        // A disabled account is still in use, and its provider's stale collection is said.
+        assert_eq!(availability(&part(r#"{"id":"a","home":"h","label":"a"}"#, r#""a""#)), "No accounts enabled; provider readings stale");
     }
 
     #[test]
