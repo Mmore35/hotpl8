@@ -202,6 +202,19 @@ try{
         $r=BeginFixture addlogin codex -NewAccount;$script:candidates=@(Candidate old $true);$r=RunFixture $r
         Assert ($r.phase -eq 'needs_sign_in')
     }
+    Check 'an account whose sign-in has ended is never connected without a sign-in' {
+        # A parked Claude account is unenrolled, so it used to be the lone candidate an
+        # addition picked by itself: reported connected, still unreadable, and no sign-in.
+        foreach($case in @(@{name='parked';add=$true;enrolled=$false;status='relogin_required'},@{name='nocreds';add=$true;enrolled=$false;status='no_credentials'},@{name='lone';add=$false;enrolled=$false;status='relogin_required'},@{name='enrolled';add=$false;enrolled=$true;status='relogin_required'})){
+            $dead=Candidate ('dead-'+$case.name) $case.enrolled claude;$dead.status=$case.status
+            $r=BeginFixture ('signin-'+$case.name) claude -NewAccount:$case.add
+            $script:candidates=@($(if($case.add){Candidate live $true claude}),$dead|Where-Object {$_})
+            $before=$script:completed;$r=RunFixture $r
+            Assert ($r.phase -eq 'needs_sign_in' -and $r.nextActions -contains 'sign_in' -and $script:completed -eq $before) ($case.name+' finished as '+$r.phase)
+        }
+        $before=$script:logins;$r=Invoke-Hotpl8Onboarding $script:directory sign_in $r.operationId;$r=RunFixture $r
+        Assert ($r.phase -eq 'ready' -and $script:logins -eq ($before+1)) 'sign-in did not complete'
+    }
     Check 'a duplicate account offers another login in a new native profile' {
         $r=BeginFixture duplicateflow
         $op=Read-Hotpl8Onboarding $script:directory $r.operationId

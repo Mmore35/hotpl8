@@ -269,7 +269,7 @@ fn answered(rule: &str, asked: &Asked) -> R<V> {
 
 /// Why a case may say the program is meant to differ from PowerShell. Each is a difference
 /// docs/plans/rust-read-side.md lists.
-const WHY: [&str; 4] = ["a time is not one HotPl8 writes", "a number is none", "a time zone is judged where it is used", "sizes now come from the catalogue"];
+const WHY: [&str; 5] = ["a time is not one HotPl8 writes", "a number is none", "a time zone is judged where it is used", "sizes now come from the catalogue", "the dwell is fifteen minutes unless set"];
 
 /// The cases of the rules whose names begin as given, each answered and compared.
 fn hold(family: &str) {

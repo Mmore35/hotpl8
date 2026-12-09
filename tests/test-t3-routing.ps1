@@ -93,8 +93,18 @@ try{
     $env:OPENAI_API_KEY='fixture';Reject {Ask $request} 'routing_environment_conflict';$env:OPENAI_API_KEY=$null
     Reject {Ask $null ('{"operation":"select","cwd":"'+('c'*16384)+'"}')} 'routing_invalid_request'
     Reject {Ask $null 'select'} 'routing_failed'
+    # Every Codex account parked leaves empty lists and readings that only age: HotPl8 does
+    # not use Codex here, says so, and records nothing, since T3 asks at every start.
+    $slotsKept=$policy.codex.slots;$preferKept=$policy.codex.prefer;$policy.codex.slots=@();$policy.codex.prefer=@();Save 'policy.json' $policy
+    $status.observedAt=$now.AddDays(-30).ToString('o');Save 'status.json' @{providers=@{codex=$status}}
+    Reject {Ask $request} 'routing_not_set_up'
+    Reject {Ask $execRequest} 'routing_not_set_up'
+    $noCodex=@{};foreach($key in $policy.Keys){if($key -ne 'codex'){$noCodex[$key]=$policy[$key]}};Save 'policy.json' $noCodex
+    Reject {Ask $request} 'routing_not_set_up'
+    $policy.codex.slots=$slotsKept;$policy.codex.prefer=$preferKept;Save 'policy.json' $policy
+    $status.observedAt=$now.ToString('o');Save 'status.json' @{providers=@{codex=$status}}
     $refused=@([IO.File]::ReadAllLines((Join-Path $dir 'events.jsonl'))|ForEach-Object{$_|ConvertFrom-Json})
-    Assert ((@($refused|ForEach-Object code) -join ' ') -ceq 'routing_monitor_only routing_automation_paused routing_refresh_failed routing_stale routing_duplicate_identity routing_environment_conflict routing_invalid_request routing_failed') 'each refusal leaves its code and an account that is given leaves nothing'
+    Assert ((@($refused|ForEach-Object code) -join ' ') -ceq 'routing_monitor_only routing_automation_paused routing_refresh_failed routing_stale routing_duplicate_identity routing_environment_conflict routing_invalid_request routing_failed') 'each refusal leaves its code, and an account that is given or no Codex account to give leaves nothing'
     Assert (-not @($refused|Where-Object{@($_.PSObject.Properties).Count -ne 2 -or -not $_.at})) 'a refusal is recorded as its code and the time'
     [IO.File]::Delete((Join-Path $dir 'events.jsonl'))
     $backgroundRequest=[pscustomobject]@{operation='select';intent='rebind';model='fixture-model';previousSlot='b';cwd=$dir}
