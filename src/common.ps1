@@ -8,7 +8,7 @@ function Invoke-Hotpl8Process([string]$Executable, [string[]]$Arguments, [int]$T
     $psi.Arguments=(@($Arguments | ForEach-Object { ConvertTo-NativeArgument $_ }) -join ' ')
     if ([IO.Path]::GetExtension($Executable) -in @('.cmd','.bat')) {
         # Batch shims accept only fixed cswap verbs and numeric slots.
-        if ($Executable -match '["%&|<>!^\r\n]' -or ($Arguments -join ' ') -notmatch '^(list --json|switch [0-9]+|run [0-9]+ -- claude --model haiku --strict-mcp-config -p \.)$') { throw 'unsupported_batch_arguments' }
+        if ($Executable -match '["%&|<>!^\r\n]' -or ($Arguments -join ' ') -notmatch '^(list --json|switch [0-9]+|run [0-9]+ -- --model haiku --strict-mcp-config -p \.)$') { throw 'unsupported_batch_arguments' }
         $psi.FileName=Join-Path $env:SystemRoot 'System32/cmd.exe'
         $psi.Arguments='/d /s /c ""'+$Executable+'" '+($Arguments -join ' ')+'"'
     }

@@ -73,6 +73,35 @@ test('metadata connection itself refuses an unavailable bootstrap', async () => 
   } finally { h.bridge.close(); }
 });
 
+test('with no Codex account in HotPl8, T3 is told to add one and nothing else is started', async () => {
+  const h = harness(); const notSetUp = () => { throw Object.assign(new Error(), { code: 'routing_not_set_up' }); };
+  h.bridge.broker = async request => { h.requests.push(request); notSetUp(); };
+  try {
+    await h.bridge.client({ id: 76, method: 'initialize', params: { clientInfo: { name: 'fixture' } } });
+    assert.equal(h.requests[0].operation, 'connect');
+    assert.equal(h.bridge.initialized, false);
+    assert.equal(h.native.filter(x => x.method === 'account/login/start').length, 0);
+    assert.deepEqual(h.client.at(-1).error, { code: -32001, message: 'HotPl8 has no Codex account. Add one with `hotpl8 setup`.' });
+  } finally { h.bridge.close(); }
+});
+
+test('a background validation after the last Codex account is parked leaves no diagnostic', async () => {
+  const h = harness(); await opened(h); started(h);
+  const errors = []; h.bridge.onRoutingError = code => errors.push(code);
+  h.bridge.broker = async () => { throw Object.assign(new Error(), { code: 'routing_not_set_up' }); };
+  try {
+    await h.bridge.observe();
+    assert.deepEqual(errors, []); assert.equal(h.bridge.route.slot, 'a');
+    assert.equal(h.native.filter(m => m.method === 'turn/interrupt').length, 0);
+    // Once that work is done, the next admission is refused with what to do, and is never
+    // sent on to Codex.
+    h.bridge.native({ method: 'turn/completed', params: { threadId: 't', turn: { id: 'one' } } });
+    await h.bridge.client({ id: 77, method: 'turn/start', params: { threadId: 't' } });
+    assert.equal(h.client.at(-1).error.message, 'HotPl8 has no Codex account. Add one with `hotpl8 setup`.');
+    assert.equal(h.native.filter(m => m.id === 77).length, 0);
+  } finally { h.bridge.close(); }
+});
+
 test('explicit admission and background rollover carry distinct intents and process dwell', async () => {
   const h = harness();
   const broker = h.bridge.broker;
