@@ -50,6 +50,13 @@ again, with `-CodexExecutable` naming Codex where it is now, or without it to fi
 Codex as a first install does. Only that recorded path changes. While the recorded
 program is still there, a different `-CodexExecutable` is refused.
 
+Each integration records its own Codex, and doctor and delivery check every one,
+so repair each integration that named the deleted program. A transition keeps an
+`-ordinary` sibling beside the integration it moved from: run the setup command
+that made each one again. Each run records the new Codex at once, but it still
+ends with `T3 integration runtime is missing.` while another integration names the
+deleted program, so run the first one once more after the others are repaired.
+
 For a [Local Delivery](delivery.md) installation, keep the integration directly
 under `<installation>/integrations/<name>` (the default is `t3-codex`). Existing
 owned integrations there are enrolled when the next release activates. New
