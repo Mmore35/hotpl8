@@ -58,7 +58,9 @@ export function validateArgs(args, exec = false) {
     const arg = args[i];
     if (arg === '-c' || arg === '--config') {
       const value = args[++i];
-      if (!value || !/^(model_reasoning_effort|model_reasoning_summary|service_tier|mcp_servers\.[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+)=/.test(value)) throw error('routing_argument_rejected');
+      // T3 starts app-server with how long an idle thread stays loaded; it names no account or home.
+      const unloadDelay = !exec && /^thread_unload_delay_secs=\d+$/.test(value || '');
+      if (!value || (!unloadDelay && !/^(model_reasoning_effort|model_reasoning_summary|service_tier|mcp_servers\.[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+)=/.test(value))) throw error('routing_argument_rejected');
       continue;
     }
     if (!allowed.has(arg)) throw error('routing_argument_rejected');

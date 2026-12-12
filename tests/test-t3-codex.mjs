@@ -266,6 +266,15 @@ test('explicit compaction receives quota admission and owns only its reservation
 test('T3 MCP launch arguments preserve its callback and environment reference', () => {
   assert.doesNotThrow(() => validateArgs(['-c', 'mcp_servers.t3-code.url=http://127.0.0.1:1234/mcp', '-c', 'mcp_servers.t3-code.bearer_token_env_var="T3_MCP_BEARER_TOKEN"']));
 });
+test('T3 app-server launch with its idle thread unload delay is accepted', () => {
+  // T3 Code starts `app-server -c thread_unload_delay_secs=0` before its own launch arguments.
+  assert.doesNotThrow(() => validateArgs(['-c', 'thread_unload_delay_secs=0', '-c', 'mcp_servers.t3-code.url=http://127.0.0.1:1234/mcp']));
+  assert.doesNotThrow(() => validateArgs(['--config', 'thread_unload_delay_secs=30']));
+  for (const value of ['thread_unload_delay_secs=', 'thread_unload_delay_secs=-1', 'thread_unload_delay_secs="0"', 'thread_unload_delay_secs=0\nmodel_provider="other"']) {
+    assert.throws(() => validateArgs(['-c', value]), /routing_argument_rejected/);
+  }
+  assert.throws(() => validateArgs(['-c', 'thread_unload_delay_secs=0'], true), /routing_argument_rejected/);
+});
 test('editing a managed provider home cannot silently resume a different conversation store', () => {
   assert.doesNotThrow(() => assertSharedHome('fixture/shared', 'fixture/shared/'));
   assert.throws(() => assertSharedHome('fixture/shared', 'fixture/another'), /routing_home_conflict/);
