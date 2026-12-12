@@ -253,6 +253,14 @@ try{
     $event=($events.Trim()|ConvertFrom-Json)
     Assert ($event.code -eq 'routing_account_busy' -and @($event.PSObject.Properties).Count -eq 2) 'diagnostic event contains only time and fixed failure code'
     Assert ($events -notmatch 'FAKE-|NEVER_EXPORT|fixture-model|account_id' -and -not $events.Contains($dir)) 'contention diagnostics do not disclose credentials or account paths'
+    # An integration installed under another provider ID is repaired the same way when the
+    # Codex it named has gone.
+    $goneAside=Join-Path $dir 'node upgrade aside/codex.exe';[void][IO.Directory]::CreateDirectory((Split-Path $goneAside -Parent));[IO.File]::Copy($exe,$goneAside,$false)
+    $asideConfig=Join-Path $integration 'bridge-config.json'
+    $pinned=Read-Hotpl8Json $asideConfig;$pinned.codex=$goneAside;Write-Hotpl8Text $asideConfig ($pinned|ConvertTo-Json -Depth 10) -NoBom
+    [IO.File]::Delete($goneAside)
+    $asideAgain=Invoke-Hotpl8Process $ps @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$setup,'-Operation','install','-StateDirectory',$dir,'-SettingsPath',$settingsPath,'-IntegrationDirectory',$integration,'-CodexExecutable',$exe,'-TargetProviderId','hotpl8-codex','-MakeDefault') 45000
+    Assert ($asideAgain.exitCode -eq 0 -and [IO.Path]::GetFullPath((Read-Hotpl8Json $asideConfig).codex) -eq [IO.Path]::GetFullPath($exe)) 'installing again under another provider ID names Codex anew when the one setup named has gone'
     & $ps -NoProfile -ExecutionPolicy Bypass -File $setup -Operation remove -StateDirectory $dir -SettingsPath $settingsPath -IntegrationDirectory $integration
     Assert ($LASTEXITCODE -eq 0) 'rollback succeeds'
     $restored=Read-Hotpl8Json $settingsPath

@@ -142,7 +142,9 @@ if($Operation -eq 'remove'){
 $reuse=$false;$resumeStaging=$false
 if($receipt){
     if(-not (Test-Hotpl8T3Path $receipt.settingsPath $SettingsPath) -or $receipt.providerId -ne $ProviderId -or $receipt.targetProviderId -ne $TargetProviderId){throw 'Integration receipt belongs to another provider or settings file.'}
-    if(($instance|ConvertTo-Json -Depth 30 -Compress) -ceq ($receipt.installedInstance|ConvertTo-Json -Depth 30 -Compress)){
+    # The installed instance is the target's: the source itself when installed in place,
+    # its copy under another provider ID otherwise, as remove and delivery read it.
+    if(($settings.providerInstances.$TargetProviderId|ConvertTo-Json -Depth 30 -Compress) -ceq ($receipt.installedInstance|ConvertTo-Json -Depth 30 -Compress)){
         # A retry after settings commit must finish delivery enrollment too.
         $existingConfig=Read-Hotpl8Json (Join-Path $IntegrationDirectory 'bridge-config.json')
         if(-not $existingConfig -or -not (Test-Hotpl8T3Path $existingConfig.stateDirectory $StateDirectory)){throw 'Existing T3 integration belongs to another state directory.'}
