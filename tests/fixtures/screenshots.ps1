@@ -40,6 +40,9 @@ function Get-Hotpl8ScreenshotFixture([switch]$Operations,[switch]$TwoAccounts,[s
                            '300' = @{ usedPercent = 26; remainingPercent = 74; resetsAt = $now.AddHours(2).ToUnixTimeSeconds(); anchorState = 'observed-active' }
                            '10080' = @{ usedPercent = 41; remainingPercent = 59; resetsAt = $now.AddDays(3).ToUnixTimeSeconds(); anchorState = 'observed-active' }
                        } } } },
+                    # Personal is weekly-only at 11% left, above its 5% margin7dWork, so it still counts
+                    # in the CODEX bar. An observe scenario that wants every Codex account below its
+                    # margin, so switching sees none it can use, patches slots.1's 10080 window under 5 too.
                     @{ id = 'personal'; label = 'Personal'; status = 'ok'; observedAt = $now.AddSeconds(-42).ToString('o')
                        buckets = @{ codex = @{ status = 'observed'; windows = @{
                            '10080' = @{ usedPercent = 89; remainingPercent = 11; resetsAt = $now.AddHours(18).ToUnixTimeSeconds(); anchorState = 'observed-active' }
