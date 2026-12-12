@@ -11,6 +11,15 @@ function Test-Hotpl8T3Path([string]$Left,[string]$Right){
     # returns long names. String comparison would silently omit an owned bridge.
     return [IO.Path]::GetFullPath($Left) -eq [IO.Path]::GetFullPath($Right)
 }
+# The provider entry HotPl8 owns, as compared with the receipt. The label
+# (displayName) is how T3's picker names the provider; T3 or its owner may set
+# or change it after setup recorded the entry, and it says nothing about which
+# program T3 starts. Every other field is compared whole, so any other edit
+# still stops delivery for the owner to reconcile.
+function Get-Hotpl8T3OwnedEntry($Instance){
+    if($null -eq $Instance){return 'null'}
+    $Instance|Select-Object -Property * -ExcludeProperty displayName|ConvertTo-Json -Depth 30 -Compress
+}
 function Get-Hotpl8T3Integrations([string]$InstallDirectory,[string]$StateDirectory){
     $parent=Join-Path $InstallDirectory 'integrations'
     $registration=Read-Hotpl8Json (Join-Path $InstallDirectory 'delivery.json')
@@ -41,7 +50,7 @@ function Get-Hotpl8T3Integrations([string]$InstallDirectory,[string]$StateDirect
         if(-not $instance){continue}
         $launcher=Join-Path $directory.FullName 'hotpl8-codex.exe'
         if(-not (Test-Hotpl8T3Path $instance.config.binaryPath $launcher)){continue}
-        if(($instance|ConvertTo-Json -Depth 30 -Compress) -cne ($receipt.installedInstance|ConvertTo-Json -Depth 30 -Compress)){throw 'T3 provider ownership changed; reconcile before delivery.'}
+        if((Get-Hotpl8T3OwnedEntry $instance) -cne (Get-Hotpl8T3OwnedEntry $receipt.installedInstance)){throw 'T3 provider ownership changed; reconcile before delivery.'}
         $configPath=Join-Path $directory.FullName 'bridge-config.json'
         $config=Read-Hotpl8Json $configPath
         if(-not $config -or $config.schemaVersion -ne 1 -or [IO.Path]::GetFullPath($config.stateDirectory) -ne [IO.Path]::GetFullPath($StateDirectory)){throw 'T3 delivery state binding does not match.'}
