@@ -324,10 +324,11 @@ pub fn capacity_amount(account: &V, part: &V, at: Dto, project: bool, emergency:
 }
 
 /// What an account holds in capacity units. `gated` counts an account below its selection
-/// margin as zero, as switching reads it. The displayed bar (`immediate`) is not gated: an
-/// account below the margin it would be switched away at still has what is left of it, and
-/// with no other account to go to it is what the person can use (the owner, 2026-12-12:
-/// a Codex account at 21% under a 25% margin read `~0% now` while two conversations ran on it).
+/// margin (a reserve account below its weekly floor among them) as zero, as switching reads
+/// it. The displayed bar (`immediate`) is not gated: every account, reserve included, counts
+/// what is left of it, since the margins decide where work goes and not what is left (the
+/// owner, 2026-12-12: a Codex account at 21% under a 25% margin read `~0% now` while two
+/// conversations ran on it).
 fn amount(account: &V, part: &V, at: Dto, project: bool, emergency: bool, assume_refill: bool, gated: bool) -> R<V> {
     if !account.g("scaled")?.t()? || (account.g("blocked")?.t()? && !(project && assume_refill)) {
         return Ok(V::Null);
