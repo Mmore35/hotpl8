@@ -274,7 +274,9 @@ test('thread options still cannot move the provider, the sign-in, the home or wh
     { forced_login_method: 'api' }, { profile: 'api' }, { 'profiles.api.model_provider': 'other' }, { sqlite_home: 'fixture' },
     { 'shell_environment_policy.set.CODEX_SQLITE_HOME': 'fixture' }, { 'shell_environment_policy.set.openai_base_url': 'fixture' }, { 'shell_environment_policy.set.codex_home': 'fixture' },
     { 'shell_environment_policy.inherit': 'all' }, { shell_environment_policy: { set: {} } }, { 'shell_environment_policy.set': {} },
-    { '': true }, { '.tools': true }
+    { '': true }, { '.tools': true }, { 'mcp_servers.': {} },
+    { 'features.secret_auth_storage': true }, { 'features.system_proxy_fallback': true }, { features: { concurrent_reasoning_summaries: true } },
+    { 'tools.web_search': true }, { tools: { update_plan: { enabled: true } } }, { 'skills.config': [] }
   ]) {
     await h.bridge.client({ id: ++id, method: 'thread/start', params: { cwd: 'fixture', config } });
     assert.match(h.client.at(-1).error?.message || '', /routing_config_conflict/, JSON.stringify(config));
