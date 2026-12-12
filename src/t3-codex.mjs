@@ -46,6 +46,25 @@ export function assertConfig(config = {}) {
   }
 }
 
+// A thread's `config` overrides apply to that thread only, so `config/read` never sees them:
+// they are judged by name here. T3 names them dotted (`tools.update_plan.enabled`,
+// `mcp_servers.<name>.env.<var>`) or whole (`mcp_servers`), and a name is accepted by its
+// first part. None of these parts reaches the provider, the sign-in, the home or the
+// credentials store, and the shell is only given variables, none of them one that does.
+const threadConfig = new Set(['model_reasoning_effort', 'model_reasoning_summary', 'service_tier', 'mcp_servers',
+  'mcp_optional_startup_grace_ms', 'tools', 'features', 'skills']);
+export function assertThreadConfig(config) {
+  if (config === undefined || config === null) return;
+  if (!config || typeof config !== 'object' || Array.isArray(config)) throw error('routing_config_conflict');
+  for (const key of Object.keys(config)) {
+    const [head, ...rest] = key.split('.');
+    if (threadConfig.has(head) && rest.every(Boolean)) continue;
+    if (head === 'shell_environment_policy' && rest.length === 2 && rest[0] === 'set' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(rest[1]) &&
+        ![...blockedEnv, 'CODEX_HOME'].includes(rest[1].toUpperCase())) continue;
+    throw error('routing_config_conflict');
+  }
+}
+
 // Only display/reasoning/MCP feature overrides belong on the bridge command line.
 // Subscription transport, home and authentication must not be overridden.
 export function validateArgs(args, exec = false) {
@@ -321,7 +340,7 @@ export class CodexBridge {
     if (method === 'review/start') throw error('routing_unsupported_inference');
     if (method === 'thread/start' || method === 'thread/resume' || method === 'thread/fork') {
       if (params.modelProvider && params.modelProvider !== 'openai') throw error('routing_config_conflict');
-      if (params.config && Object.keys(params.config).some(k => !['model_reasoning_effort', 'model_reasoning_summary', 'service_tier', 'mcp_servers'].includes(k))) throw error('routing_config_conflict');
+      assertThreadConfig(params.config);
       const config = await this.checkConfig(params.cwd || this.cwd);
       const model = params.model || config.model;
       // Keep native thread metadata for active follow-ups; account selection
