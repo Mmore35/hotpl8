@@ -50,18 +50,16 @@ export function assertConfig(config = {}) {
 // they are judged by name here, and only the names T3 sends pass. Unknown names fail closed:
 // whole families such as `features.*` also hold settings that reach the sign-in's storage
 // or the connection to the provider. MCP servers were already accepted whole, so a dotted
-// `mcp_servers.<name>...` is too, and the shell is only given variables the bridge does not
-// keep out of native's own environment.
+// `mcp_servers.<name>...` is too. The shell is given only the variable that names T3's thread.
 const threadConfig = new Set(['model_reasoning_effort', 'model_reasoning_summary', 'service_tier', 'mcp_servers',
-  'mcp_optional_startup_grace_ms', 'tools.update_plan.enabled', 'features.concurrent_reasoning_summaries', 'skills']);
+  'mcp_optional_startup_grace_ms', 'tools.update_plan.enabled', 'features.concurrent_reasoning_summaries', 'skills',
+  'shell_environment_policy.set.T3CODE_THREAD_ID']);
 export function assertThreadConfig(config) {
   if (config === undefined || config === null) return;
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw error('routing_config_conflict');
   for (const key of Object.keys(config)) {
     const [head, ...rest] = key.split('.');
     if (threadConfig.has(key) || (head === 'mcp_servers' && rest.length && rest.every(Boolean))) continue;
-    if (head === 'shell_environment_policy' && rest.length === 2 && rest[0] === 'set' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(rest[1]) &&
-        ![...blockedEnv, 'CODEX_HOME'].includes(rest[1].toUpperCase())) continue;
     throw error('routing_config_conflict');
   }
 }
