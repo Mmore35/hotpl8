@@ -146,7 +146,19 @@ if($receipt){
         # A retry after settings commit must finish delivery enrollment too.
         $existingConfig=Read-Hotpl8Json (Join-Path $IntegrationDirectory 'bridge-config.json')
         if(-not $existingConfig -or -not (Test-Hotpl8T3Path $existingConfig.stateDirectory $StateDirectory)){throw 'Existing T3 integration belongs to another state directory.'}
-        if($CodexExecutable -and -not (Test-Hotpl8T3Path $existingConfig.codex $CodexExecutable)){throw 'Existing T3 integration uses another native executable; reconcile explicitly.'}
+        if(-not $existingConfig.codex -or -not (Test-Path -LiteralPath $existingConfig.codex -PathType Leaf)){
+            # An upgrade of Node or npm can delete the Codex program setup named. Every bridge
+            # start and delivery's readiness then fail, and naming Codex again here is the repair.
+            $configPath=Join-Path $IntegrationDirectory 'bridge-config.json'
+            $found=Resolve-CodexExecutable $CodexExecutable
+            $configGuard=[IO.File]::Open((Join-Path $IntegrationDirectory 'setup.lock'),'OpenOrCreate','ReadWrite','None')
+            try{
+                $repinned=[IO.File]::ReadAllText($configPath)|ConvertFrom-Json
+                $repinned.codex=$found
+                Write-Hotpl8Text $configPath ($repinned|ConvertTo-Json -Depth 10) -NoBom
+            }finally{$configGuard.Dispose()}
+            $existingConfig=Read-Hotpl8Json $configPath
+        }elseif($CodexExecutable -and -not (Test-Hotpl8T3Path $existingConfig.codex $CodexExecutable)){throw 'Existing T3 integration uses another native executable; reconcile explicitly.'}
         if($transition -and $MakeDefault){
             $policy=Read-Hotpl8Json (Join-Path $StateDirectory 'policy.json');Assert-Hotpl8Policy $policy
             Set-T3OrdinaryDefaults $settings $policy $receipt $plan $TextGenerationModel

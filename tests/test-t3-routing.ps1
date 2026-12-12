@@ -297,6 +297,22 @@ try{
     Assert ((Read-Hotpl8Json (Join-Path $managedRoot 'delivery.json')).componentHealth) 'new setup registers recurring component readiness'
     $diagnostic=Invoke-Hotpl8Process $ps @('-NoProfile','-ExecutionPolicy','Bypass','-File',$setup,'-Operation','doctor','-StateDirectory',$dir,'-SettingsPath',$settingsPath,'-IntegrationDirectory',$managedIntegration) 30000
     Assert ($diagnostic.exitCode -eq 0 -and ($diagnostic.output|ConvertFrom-Json).delivery.nextLaunchSha -eq $sha) 'doctor proves managed next-launch revision without provider actions'
+    # An upgrade of Node can delete the Codex program setup named, here a copy in Node's own
+    # folder. Installing again over the same integration then names Codex anew.
+    $gone=Join-Path $dir 'node upgrade/codex.exe';[void][IO.Directory]::CreateDirectory((Split-Path $gone -Parent));[IO.File]::Copy($exe,$gone,$false)
+    $bridgeConfig=Join-Path $managedIntegration 'bridge-config.json'
+    $pinned=Read-Hotpl8Json $bridgeConfig;$pinned.codex=$gone;Write-Hotpl8Text $bridgeConfig ($pinned|ConvertTo-Json -Depth 10) -NoBom
+    $again=@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$setup,'-Operation','install','-StateDirectory',$dir,'-SettingsPath',$settingsPath,'-IntegrationDirectory',$managedIntegration,'-CodexExecutable',$exe)
+    $elsewhere=Invoke-Hotpl8Process $ps $again 45000
+    Assert ($elsewhere.exitCode -ne 0 -and (Read-Hotpl8Json $bridgeConfig).codex -eq $gone) 'a Codex that is still there is not replaced by another'
+    [IO.File]::Delete($gone)
+    $diagnostic=Invoke-Hotpl8Process $ps @('-NoProfile','-ExecutionPolicy','Bypass','-File',$setup,'-Operation','doctor','-StateDirectory',$dir,'-SettingsPath',$settingsPath,'-IntegrationDirectory',$managedIntegration) 30000
+    Assert ($diagnostic.exitCode -ne 0) 'a Codex that has gone leaves the bridge unready'
+    $repinned=Invoke-Hotpl8Process $ps $again 45000
+    Assert ($repinned.exitCode -eq 0 -and [IO.Path]::GetFullPath((Read-Hotpl8Json $bridgeConfig).codex) -eq [IO.Path]::GetFullPath($exe)) 'installing again names Codex anew when the one setup named has gone'
+    $diagnostic=Invoke-Hotpl8Process $ps @('-NoProfile','-ExecutionPolicy','Bypass','-File',$setup,'-Operation','doctor','-StateDirectory',$dir,'-SettingsPath',$settingsPath,'-IntegrationDirectory',$managedIntegration) 30000
+    $ready=if($diagnostic.exitCode -eq 0){$diagnostic.output|ConvertFrom-Json}
+    Assert ($ready.nativeAvailable -and $ready.delivery.nextLaunchSha -eq $sha -and (Read-Hotpl8Json $bridgeConfig).deliveryRoot -eq $managedRoot) 'the bridge is ready again and still follows delivery'
     Write-Output ($passed.ToString()+' T3 broker/Windows integration checks passed.')
 }finally{
     if($gate -and (Test-Path -LiteralPath $gate)){[IO.File]::Delete($gate)}
