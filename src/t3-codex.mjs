@@ -46,13 +46,35 @@ export function assertConfig(config = {}) {
   }
 }
 
+// A thread's `config` overrides apply to that thread only, so `config/read` never sees them:
+// they are judged by name here, and only the names T3 sends pass. Unknown names fail closed:
+// whole families such as `features.*` also hold settings that reach the sign-in's storage
+// or the connection to the provider. MCP servers were already accepted whole, so a dotted
+// `mcp_servers.<name>...` is too. The shell is given only the variable that names T3's thread.
+const threadConfig = new Set(['model_reasoning_effort', 'model_reasoning_summary', 'service_tier', 'mcp_servers',
+  'mcp_optional_startup_grace_ms', 'tools.update_plan.enabled', 'features.concurrent_reasoning_summaries', 'skills',
+  'shell_environment_policy.set.T3CODE_THREAD_ID']);
+export function assertThreadConfig(config) {
+  if (config === undefined || config === null) return;
+  if (!config || typeof config !== 'object' || Array.isArray(config)) throw error('routing_config_conflict');
+  for (const key of Object.keys(config)) {
+    const [head, ...rest] = key.split('.');
+    if (threadConfig.has(key) || (head === 'mcp_servers' && rest.length && rest.every(Boolean))) continue;
+    throw error('routing_config_conflict');
+  }
+}
+
+// T3 turns these features off for its helper runs (a chat's title and the like). Turning a
+// feature off names no account, home or transport; turning one on, or any other feature, is refused.
+const featureOff = /^features\.(connectors|plugins|apps|codex_hooks|hooks)=false$/;
+
 // Only display/reasoning/MCP feature overrides belong on the bridge command line.
 // Subscription transport, home and authentication must not be overridden.
 export function validateArgs(args, exec = false) {
   const allowed = new Set(exec
-    ? ['--ephemeral', '--skip-git-repo-check', '--json', '--color', '--sandbox', '-s', '--model', '-m', '--output-schema', '--output-last-message', '-o', '--image', '-i', '-']
+    ? ['--ephemeral', '--skip-git-repo-check', '--json', '--color', '--sandbox', '-s', '--model', '-m', '--output-schema', '--output-last-message', '-o', '--image', '-i', '--thread-source', '-']
     : ['--stdio']);
-  const valued = new Set(['--color', '--sandbox', '-s', '--model', '-m', '--output-schema', '--output-last-message', '-o', '--image', '-i']);
+  const valued = new Set(['--color', '--sandbox', '-s', '--model', '-m', '--output-schema', '--output-last-message', '-o', '--image', '-i', '--thread-source']);
   let model;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -60,7 +82,9 @@ export function validateArgs(args, exec = false) {
       const value = args[++i];
       // T3 starts app-server with how long an idle thread stays loaded; it names no account or home.
       const unloadDelay = !exec && /^thread_unload_delay_secs=\d+$/.test(value || '');
-      if (!value || (!unloadDelay && !/^(model_reasoning_effort|model_reasoning_summary|service_tier|mcp_servers\.[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+)=/.test(value))) throw error('routing_argument_rejected');
+      // A helper run also replaces the MCP server table on one line, to turn each server off.
+      const helper = exec && (featureOff.test(value || '') || /^mcp_servers=\{[^\r\n]*\}$/.test(value || ''));
+      if (!value || (!unloadDelay && !helper && !/^(model_reasoning_effort|model_reasoning_summary|service_tier|mcp_servers\.[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+)=/.test(value))) throw error('routing_argument_rejected');
       continue;
     }
     if (!allowed.has(arg)) throw error('routing_argument_rejected');
@@ -69,6 +93,8 @@ export function validateArgs(args, exec = false) {
       if (!value || value.startsWith('--')) throw error('routing_argument_rejected');
       if (arg === '--model' || arg === '-m') model = value;
       if ((arg === '-s' || arg === '--sandbox') && value !== 'read-only') throw error('routing_argument_rejected');
+      // T3 names which of its helpers is running (`thread_title`, `commit_message`, ...).
+      if (arg === '--thread-source' && !/^[a-z_]+$/.test(value)) throw error('routing_argument_rejected');
     }
   }
   return { model };
@@ -321,7 +347,7 @@ export class CodexBridge {
     if (method === 'review/start') throw error('routing_unsupported_inference');
     if (method === 'thread/start' || method === 'thread/resume' || method === 'thread/fork') {
       if (params.modelProvider && params.modelProvider !== 'openai') throw error('routing_config_conflict');
-      if (params.config && Object.keys(params.config).some(k => !['model_reasoning_effort', 'model_reasoning_summary', 'service_tier', 'mcp_servers'].includes(k))) throw error('routing_config_conflict');
+      assertThreadConfig(params.config);
       const config = await this.checkConfig(params.cwd || this.cwd);
       const model = params.model || config.model;
       // Keep native thread metadata for active follow-ups; account selection
@@ -496,12 +522,29 @@ export class CodexBridge {
   }
 }
 
-export async function main(config, args) {
+// `run` is `spawn`; the suite passes its own to see a launch without a native Codex.
+export async function main(config, args, run = spawn) {
   const broker = createBroker(config);
-  const verb = args[0];
+  // Before a helper run T3 lists the MCP servers it will turn off, as
+  // `[--config features.<name>=false]... mcp list --json`. Those leading flags go with no other verb.
+  let lead = 0;
+  while ((args[lead] === '-c' || args[lead] === '--config') && featureOff.test(args[lead + 1] || '')) lead += 2;
+  const verb = args[lead];
+  if (verb === 'mcp') {
+    const rest = args.slice(lead + 1);
+    if (rest[0] !== 'list' || rest.length > 2 || (rest.length === 2 && rest[1] !== '--json')) throw error('routing_argument_rejected');
+    assertEnvironment(process.env);
+    assertSharedHome(config.sharedHome, process.env.CODEX_HOME);
+    // Listing needs no sign-in, so no account is chosen: it reads T3's shared home, as app-server does.
+    const child = run(config.codex, [...args.slice(0, lead), '-c', 'cli_auth_credentials_store="ephemeral"', ...args.slice(lead)],
+      { env: { ...process.env, CODEX_HOME: config.sharedHome }, stdio: 'inherit', windowsHide: true });
+    await new Promise((done, fail) => { child.on('error', fail); child.on('exit', code => { process.exitCode = code ?? 1; done(); }); });
+    return;
+  }
+  if (lead) throw error('routing_argument_rejected');
   if (verb === '--version' || verb === '-V') {
     if (args.length !== 1) throw error('routing_argument_rejected');
-    const child = spawn(config.codex, args, { stdio: 'inherit', windowsHide: true });
+    const child = run(config.codex, args, { stdio: 'inherit', windowsHide: true });
     await new Promise((done, fail) => { child.on('error', fail); child.on('exit', code => { process.exitCode = code ?? 1; done(); }); });
     return;
   }
@@ -510,13 +553,13 @@ export async function main(config, args) {
   if (verb === 'exec') {
     validateArgs(args.slice(1), true);
     const route = await broker({ operation: 'exec', cwd: process.cwd() });
-    const child = spawn(config.codex, args, { env: { ...process.env, CODEX_HOME: route.home, HOTPL8_SLOT: route.slot }, stdio: 'inherit', windowsHide: true });
+    const child = run(config.codex, args, { env: { ...process.env, CODEX_HOME: route.home, HOTPL8_SLOT: route.slot }, stdio: 'inherit', windowsHide: true });
     await new Promise((done, fail) => { child.on('error', fail); child.on('exit', code => { process.exitCode = code ?? 1; done(); }); });
     return;
   }
   if (verb !== 'app-server') throw error('routing_argument_rejected');
   validateArgs(args.slice(1));
-  const child = spawn(config.codex, [...args, '-c', 'cli_auth_credentials_store="ephemeral"'], {
+  const child = run(config.codex, [...args, '-c', 'cli_auth_credentials_store="ephemeral"'], {
     env: { ...process.env, CODEX_HOME: config.sharedHome }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true
   });
   const write = (stream, value) => {

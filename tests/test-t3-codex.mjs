@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
-import { CodexBridge, validateArgs, assertConfig, assertEnvironment, assertSharedHome, readLines } from '../src/t3-codex.mjs';
+import { EventEmitter } from 'node:events';
+import { CodexBridge, main, validateArgs, assertConfig, assertEnvironment, assertSharedHome, readLines } from '../src/t3-codex.mjs';
 
 function harness(options = {}) {
   // `agents` holds sub-agent threads as native describes them when asked.
@@ -238,6 +239,53 @@ test('unknown threads and project transport overrides fail closed', async () => 
   await h.bridge.client({ id: 4, method: 'turn/start', params: { threadId: 't' } });
   assert.match(h.client.at(-1).error.message, /config_conflict/); h.bridge.close();
 });
+// What T3 Code sends as `config` when it opens, resumes or forks a thread (its shape since
+// its 2026-12-07 release; names and values here are fictional).
+const t3ThreadConfig = () => ({
+  'tools.update_plan.enabled': true,
+  mcp_optional_startup_grace_ms: 10000,
+  'features.concurrent_reasoning_summaries': true,
+  model_reasoning_effort: 'high',
+  'shell_environment_policy.set.T3CODE_THREAD_ID': 'fixture-thread',
+  'mcp_servers.fixture-tools': { command: 'fixture-tools', args: [], env: {} },
+  'mcp_servers.fixture-tools.env.FIXTURE_THREAD_ID': 'fixture-thread',
+  'mcp_servers.t3-code': { url: 'http://127.0.0.1:1234/mcp', tool_timeout_sec: 3900, http_headers: { Authorization: 'fixture' }, disabled_tools: ['fixture_tool'] },
+  'mcp_servers.t3-code-direct': { url: 'http://127.0.0.1:1234/mcp', tool_timeout_sec: 3900, http_headers: { Authorization: 'fixture' }, enabled_tools: ['fixture_tool'], omit_tools_from: ['code_mode', 'deferred'] },
+  skills: { config: [{ name: 'fixture-skill', enabled: false }] }
+});
+test("T3's thread options are passed to native when it opens, resumes or forks a thread", async () => {
+  const h = harness(); await opened(h);
+  let id = 30;
+  for (const method of ['thread/start', 'thread/resume', 'thread/fork']) {
+    const params = { cwd: 'fixture', model: 'fixture-model', config: t3ThreadConfig(), ...(method === 'thread/start' ? {} : { threadId: 't' }) };
+    const sent = h.client.length;
+    await h.bridge.client({ id: ++id, method, params });
+    assert.equal(h.client.length, sent, `${method} was refused: ${JSON.stringify(h.client.at(-1))}`);
+    assert.equal(h.native.at(-1).method, method);
+    assert.deepEqual(h.native.at(-1).params.config, t3ThreadConfig());
+  }
+  h.bridge.close();
+});
+test('thread options still cannot move the provider, the sign-in, the home or what the shell is given', async () => {
+  const h = harness(); await opened(h);
+  let id = 40;
+  for (const config of [
+    { model_provider: 'other' }, { 'model_providers.openai.base_url': 'fixture-base-url' }, { model_providers: { openai: {} } },
+    { openai_base_url: 'fixture-base-url' }, { chatgpt_base_url: 'fixture-base-url' }, { cli_auth_credentials_store: 'file' },
+    { forced_login_method: 'api' }, { profile: 'api' }, { 'profiles.api.model_provider': 'other' }, { sqlite_home: 'fixture' },
+    { 'shell_environment_policy.set.CODEX_SQLITE_HOME': 'fixture' }, { 'shell_environment_policy.set.openai_base_url': 'fixture' }, { 'shell_environment_policy.set.codex_home': 'fixture' },
+    { 'shell_environment_policy.set.FIXTURE_OTHER': 'fixture' }, { 'shell_environment_policy.set.t3code_thread_id': 'fixture' },
+    { 'shell_environment_policy.inherit': 'all' }, { shell_environment_policy: { set: {} } }, { 'shell_environment_policy.set': {} },
+    { '': true }, { '.tools': true }, { 'mcp_servers.': {} },
+    { 'features.secret_auth_storage': true }, { 'features.system_proxy_fallback': true }, { features: { concurrent_reasoning_summaries: true } },
+    { 'tools.web_search': true }, { tools: { update_plan: { enabled: true } } }, { 'skills.config': [] }
+  ]) {
+    await h.bridge.client({ id: ++id, method: 'thread/start', params: { cwd: 'fixture', config } });
+    assert.match(h.client.at(-1).error?.message || '', /routing_config_conflict/, JSON.stringify(config));
+    assert.notEqual(h.native.at(-1).id, id);
+  }
+  h.bridge.close();
+});
 test('command arguments cover T3 exec helpers and reject billing/home overrides', () => {
   assert.equal(validateArgs(['--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '--model', 'fixture', '-c', 'model_reasoning_effort="low"', '--output-schema', 'C:/space x/a.json', '--output-last-message', 'out', '-'], true).model, 'fixture');
   for (const args of [['--listen', 'ws://0.0.0.0:1'], ['-c', 'model_provider="other"'], ['--config', 'cli_auth_credentials_store="file"'], ['--profile', 'api'], ['--remote', 'ws://fixture']]) assert.throws(() => validateArgs(args));
@@ -274,6 +322,58 @@ test('T3 app-server launch with its idle thread unload delay is accepted', () =>
     assert.throws(() => validateArgs(['-c', value]), /routing_argument_rejected/);
   }
   assert.throws(() => validateArgs(['-c', 'thread_unload_delay_secs=0'], true), /routing_argument_rejected/);
+});
+// T3 Code (its release of 2026-12-07) makes a chat's title with a Codex helper run: it first lists
+// the MCP servers it will turn off, then runs `exec`. These are its exact argument shapes.
+const titleFeaturesOff = ['--config', 'features.connectors=false', '--config', 'features.plugins=false', '--config', 'features.apps=false'];
+test("T3's chat-title helper arguments are accepted on exec", () => {
+  const args = ['--config', 'mcp_servers={"fixture-server"={enabled=false}}', ...titleFeaturesOff, '--config', 'mcp_servers.fixture-server.enabled=false',
+    '--ephemeral', '--thread-source', 'thread_title', '--skip-git-repo-check', '-s', 'read-only', '--model', 'fixture-model',
+    '--config', 'model_reasoning_effort="low"', '--config', 'features.codex_hooks=false', '--config', 'features.hooks=false',
+    '--config', 'service_tier="fast"', '--output-schema', 'C:/fixture/schema.json', '--output-last-message', 'C:/fixture/out.txt', '--image', 'C:/fixture/a.png', '-'];
+  assert.equal(validateArgs(args, true).model, 'fixture-model');
+  // Only turning those features off passes, only on exec, and nothing rides along on the line.
+  for (const value of ['features.connectors=true', 'features.apps="false"', 'features.fixture_feature=false', 'features.hooks=false\nmodel_provider="other"',
+    'mcp_servers={"a"={enabled=false}}\nmodel_provider="other"', 'mcp_servers="fixture"']) {
+    assert.throws(() => validateArgs(['--config', value, '-'], true), /routing_argument_rejected/, value);
+  }
+  assert.throws(() => validateArgs(['--config', 'features.connectors=false']), /routing_argument_rejected/);
+  for (const source of [['--thread-source'], ['--thread-source', '--model', 'x'], ['--thread-source', 'Thread Title'], ['--thread-source', 'a;b']]) {
+    assert.throws(() => validateArgs([...source, '-'], true), /routing_argument_rejected/, source.join(' '));
+  }
+});
+test("T3's MCP listing for a chat title runs native Codex on the shared home with no account chosen", async () => {
+  const launches = [];
+  const run = (command, args, options) => {
+    launches.push({ command, args, options });
+    const child = new EventEmitter(); setImmediate(() => child.emit('exit', 0)); return child;
+  };
+  const config = { codex: 'fixture-codex', sharedHome: 'fixture/shared', stateDirectory: 'fixture/state', powershell: 'fixture-powershell' };
+  const blocked = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', 'CODEX_SQLITE_HOME', 'OPENAI_BASE_URL', 'CODEX_HOME'];
+  const saved = Object.fromEntries(blocked.map(k => [k, process.env[k]])), exitCode = process.exitCode;
+  for (const k of blocked) delete process.env[k];
+  try {
+    await main(config, [...titleFeaturesOff, 'mcp', 'list', '--json'], run);
+    assert.equal(launches.length, 1);
+    assert.equal(launches[0].command, 'fixture-codex');
+    assert.deepEqual(launches[0].args, [...titleFeaturesOff, '-c', 'cli_auth_credentials_store="ephemeral"', 'mcp', 'list', '--json']);
+    assert.equal(launches[0].options.env.CODEX_HOME, 'fixture/shared');
+    assert.equal(launches[0].options.env.HOTPL8_SLOT, undefined);
+    assert.equal(process.exitCode, 0);
+    // Only listing, only after those features are turned off, and no flags before any other verb.
+    for (const args of [['mcp', 'add', 'fixture'], ['mcp', 'login', 'fixture'], ['mcp', 'list', '--json', 'extra'], ['mcp'],
+      ['--config', 'features.connectors=true', 'mcp', 'list'], ['--config', 'model_provider="other"', 'mcp', 'list'],
+      [...titleFeaturesOff], [...titleFeaturesOff, 'exec', '-'], [...titleFeaturesOff, 'app-server'], [...titleFeaturesOff, '--version']]) {
+      await assert.rejects(main(config, args, run), /routing_argument_rejected/, args.join(' '));
+    }
+    assert.equal(launches.length, 1);
+    process.env.CODEX_HOME = 'fixture/another';
+    await assert.rejects(main(config, ['mcp', 'list', '--json'], run), /routing_home_conflict/);
+    assert.equal(launches.length, 1);
+  } finally {
+    for (const k of blocked) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+    process.exitCode = exitCode;
+  }
 });
 test('editing a managed provider home cannot silently resume a different conversation store', () => {
   assert.doesNotThrow(() => assertSharedHome('fixture/shared', 'fixture/shared/'));
