@@ -146,10 +146,21 @@ def lock(path, wait=0):
 ADAPTER_REASON = re.compile(r"delivery-(deferred|error): ([ -~]{1,240})")
 
 
+def child_environment():
+    """This process's environment for a child, less PSModulePath.
+
+    PowerShell 7 lists its own module folders first in PSModulePath, and a Windows
+    PowerShell 5.1 child that inherits them finds 7's Microsoft.PowerShell.Utility first,
+    cannot load it and loses commands such as Get-FileHash: `hotpl8 delivery` typed in a
+    PowerShell 7 window failed. Without the variable each PowerShell builds its own default.
+    """
+    return {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
+
+
 def run(args, timeout=120, reasons=False):
     try:
         result = subprocess.run([str(x) for x in args], capture_output=True, timeout=timeout,
-                                creationflags=NO_WINDOW)
+                                env=child_environment(), creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired:
         raise Deferred("Command timed out; update will retry") from None
     if result.returncode:

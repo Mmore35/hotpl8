@@ -414,6 +414,29 @@ export async function main(config, args) {
             d.invoke_adapter(macos, release, "preflight", self.root)
         self.assertEqual(str(caught.exception), "This operation requires macOS")
 
+    @unittest.skipUnless(os.name == "nt", "Windows PowerShell adapter")
+    def test_adapter_builds_its_own_module_path_when_started_from_powershell_7(self):
+        # PowerShell 7 puts its own module folders first in PSModulePath. Windows PowerShell
+        # 5.1 started with that path finds 7's Microsoft.PowerShell.Utility before its own,
+        # cannot load it, and loses Get-FileHash: `hotpl8 delivery` typed in a PowerShell 7
+        # window answered only "Command failed: powershell.exe". A stand-in module that
+        # 5.1 refuses in the same way plays PowerShell 7's here.
+        modules = Path(self.tmp.name) / "pwsh7 modules"
+        utility = modules / "Microsoft.PowerShell.Utility"
+        utility.mkdir(parents=True)
+        (utility / "Microsoft.PowerShell.Utility.psd1").write_text(
+            "@{ ModuleVersion = '7.0.0.0'; PowerShellVersion = '7.0'; CmdletsToExport = @('Get-FileHash') }\n", encoding="utf-8")
+        release = self.root / "releases" / B
+        release.mkdir(parents=True)
+        (release / "adapter.ps1").write_text(
+            "param($Operation, $InstallDirectory, $ReleaseDirectory, $StateDirectory)\n"
+            "$ErrorActionPreference = 'Stop'\n"
+            "(Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.Length\n", encoding="utf-8")
+        inherited = str(modules) + os.pathsep + str(Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/Modules")
+        with patch.dict(os.environ, {"PSModulePath": inherited}):
+            self.assertEqual(d.invoke_adapter(self.config, release, "components", self.root).strip(), b"64")
+            self.assertEqual(os.environ["PSModulePath"], inherited)
+
     def test_failed_ci_never_changes_pointer(self):
         self.github.fail = True
         self.assertEqual(self.update()["state"], "pending")
