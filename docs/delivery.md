@@ -371,6 +371,9 @@ updater. Packaged files alone are insufficient when setup copies them elsewhere.
 The HotPl8 adapter discovers owned T3 receipts under `integrations`, records their
 membership in `delivery.json`, and detects missing registered components. It
 validates unchanged T3 provider ownership and state binding before enrollment.
+The provider's label (`displayName`), which T3 or its owner may set after setup,
+is not ownership: on Windows delivery ignores it and leaves it as it is. Any
+other change to the entry still stops delivery for the owner to reconcile.
 Configuration is switched atomically to an immutable bootstrap; its protocol-1
 dispatch also works with the predecessor's exported bridge entrypoint. Therefore
 interrupted activation and an older adapter's recovery only need the existing
