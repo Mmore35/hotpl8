@@ -316,8 +316,20 @@ pub fn capacity_accounts(snapshot: &V, part: &V, provider: &str, now: Dto, meter
     Ok(out)
 }
 
-/// Get-Hotpl8CapacityAmount: null, or a double.
+/// Get-Hotpl8CapacityAmount: null, or a double, gated as switching reads it. Only the recorded
+/// cases and the tests ask it; the program asks `amount`.
+#[cfg(test)]
 pub fn capacity_amount(account: &V, part: &V, at: Dto, project: bool, emergency: bool, assume_refill: bool) -> R<V> {
+    amount(account, part, at, project, emergency, assume_refill, true)
+}
+
+/// What an account holds in capacity units. `gated` counts an account below its selection
+/// margin (a reserve account below its weekly floor among them) as zero, as switching reads
+/// it. The displayed bar (`immediate`) is not gated: every account, reserve included, counts
+/// what is left of it, since the margins decide where work goes and not what is left (the
+/// owner, 2026-12-12: a Codex account at 21% under a 25% margin read `~0% now` while two
+/// conversations ran on it).
+fn amount(account: &V, part: &V, at: Dto, project: bool, emergency: bool, assume_refill: bool, gated: bool) -> R<V> {
     if !account.g("scaled")?.t()? || (account.g("blocked")?.t()? && !(project && assume_refill)) {
         return Ok(V::Null);
     }
@@ -340,7 +352,7 @@ pub fn capacity_amount(account: &V, part: &V, at: Dto, project: bool, emergency:
         if emergency && !reserve.t()? {
             margin = if part.path(&["critical", "drainToZero"])?.t()? { V::I32(0) } else { V::Dbl(critical_setting(part, "floorPercent", 1.0)?) };
         }
-        if left.le_i(0)? || left.lt(&margin)? {
+        if left.le_i(0)? || (gated && left.lt(&margin)?) {
             return Ok(V::Dbl(0.0));
         }
         let full = w.g("full")?;
@@ -428,7 +440,7 @@ pub fn provider_capacity(snapshot: &V, part: &V, provider: &str, now: Dto, meter
         if other(a)? {
             continue;
         }
-        solid = solid.add(&capacity_amount(a, part, now, false, emergency, false)?)?;
+        solid = solid.add(&amount(a, part, now, false, emergency, false, !quota_headroom)?)?;
     }
     let mut later: Option<Dto> = None;
     let mut later_future = V::Dbl(0.0);
@@ -443,7 +455,7 @@ pub fn provider_capacity(snapshot: &V, part: &V, provider: &str, now: Dto, meter
                 if (a.g("blocked")?.t()? && !a.g("refillExpected")?.t()?) || other(a)? {
                     continue;
                 }
-                candidate = candidate.add(&capacity_amount(a, part, at, true, emergency, a.g("refillExpected")?.t()?)?)?;
+                candidate = candidate.add(&amount(a, part, at, true, emergency, a.g("refillExpected")?.t()?, !quota_headroom)?)?;
             }
             if candidate.le(&solid.add(&V::Dbl(0.0000001))?)? {
                 continue;
@@ -543,6 +555,29 @@ mod tests {
         assert_eq!(usable_now(&screenshot), 71.7);
         assert_eq!(usable_now(&[claude_slot(1, None, 0, "claude-max-20x"), claude_slot(2, Some(100), 100, "claude-max-5x")]), 4.8);
         assert_eq!(usable_now(&[claude_slot(1, None, 100, "claude-max-20x"), claude_slot(2, Some(100), 100, "claude-max-5x")]), 100.0);
+    }
+
+    #[test]
+    fn an_account_below_its_switch_margin_still_shows_what_it_has_left() {
+        // One Codex Plus account at 21% of its five-hour window and 88% of its week, under a
+        // five-hour margin of 25: the account switching would leave, still in use.
+        let snapshot = parse(
+            r#"{"providers":{"codex":{"slots":[{"id":"main","status":"ok","observedAt":"2026-11-13T19:35:00.0000000+00:00","planType":"plus","buckets":{"codex":{"status":"observed","windows":{"300":{"usedPercent":79,"remainingPercent":21,"resetsAt":1794601800,"anchorState":"observed-active","observedAt":"2026-11-13T19:35:00.0000000+00:00"},"10080":{"usedPercent":12,"remainingPercent":88,"resetsAt":1795116960,"anchorState":"observed-active","observedAt":"2026-11-13T19:35:00.0000000+00:00"}}}}}]}}}"#,
+            "",
+        )
+        .ok()
+        .unwrap();
+        let policy = parse(r#"{"codex":{"slots":[{"id":"main"}],"margin5h":25,"margin7d":20,"margin7dWork":5}}"#, "").ok().unwrap();
+        let part = policy.g("codex").ok().unwrap();
+        let shown = provider_capacity(&snapshot, &part, "codex", now(), "codex", true).ok().unwrap();
+        assert_eq!(shown.g("usableNowPercent").ok().unwrap().dbl().ok().unwrap().round(), 21.0);
+        // Its window refills to the whole session at the reset: 79 more, not 100.
+        assert_eq!(shown.g("projectedGainPercent").ok().unwrap().dbl().ok().unwrap().round(), 79.0);
+        // Switching still counts it as nothing to stay on.
+        let account = &shown.g("accounts").ok().unwrap().arr()[0];
+        assert_eq!(capacity_amount(account, &part, now(), false, false, false).ok().unwrap().dbl().ok().unwrap(), 0.0);
+        let routed = provider_capacity(&snapshot, &part, "codex", now(), "codex", false).ok().unwrap();
+        assert_eq!(routed.g("usableNowPercent").ok().unwrap().dbl().ok().unwrap(), 0.0);
     }
 
     #[test]
