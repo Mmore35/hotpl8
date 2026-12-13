@@ -13,7 +13,7 @@ The `hotpl8` commands and what each does, from the cached dashboard to account e
 | `tick` | Collect and apply actions explicitly allowed by policy; monitoring mode still prevents actions. |
 | `doctor -AsJson` | Redacted offline diagnostics. Missing/invalid policy returns nonzero. |
 | `version` / `help` | Print installed version / command summary. |
-| `renew` | [Sign in again](onboarding.md#sign-in-again-when-a-claude-sign-in-ends) to Claude accounts due within a week or needing sign-in. Use `-Slot 2` for one or `-All` for all enrolled accounts. For the active account, run `/login` in Claude Code. |
+| `renew` | [Sign in again](onboarding.md#sign-in-again-when-a-claude-sign-in-ends) to Claude accounts due within a week or needing sign-in. Use `-Slot 2` for one or `-All` for all enrolled accounts. If the active account's status conflicts with Claude Code, check `/usage` there before using `/login`. |
 | `enroll -Slot main -AccountHome PATH` | Enroll a signed-in native Codex home; optional `-Label`. Available in current source; rc.1 uses setup-codex.ps1. |
 | `init` | Create the default policy (automatic switching and continue on, warming off) without overwriting existing configuration. |
 | `continue` | Show whether [automatic continue](plans/automatic-continue.md) is on and whether Claude's hook is present; changes nothing. |
