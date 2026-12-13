@@ -1188,7 +1188,7 @@ window:
   CLAUDE: No accounts enabled; No accounts enabled; monitor only
     Capacity: No accounts enabled; normal policy
     Membership: 0 enabled; 0 disabled; 0 duplicate entries excluded.
-  CODEX: 11% available now (estimate) / 11% weekly left; Unavailable now - see details; native launches; managed sessions need adoption evidence
+  CODEX: 11% available now (estimate) / 11% weekly left; Held back - every account is below its switch margin; native launches; managed sessions need adoption evidence
     Capacity: 11% available now (estimate) / 11% weekly left; normal policy
     Membership: 1 enabled; 0 disabled; 0 duplicate entries excluded.
     Next reset: +89% available at 2026-09-13T06:00:00.0000000+00:00; assumes no further consumption.
@@ -1793,7 +1793,7 @@ window:
     Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
     Next reset: +15.2% available at 2026-09-12T13:23:00.0000000+00:00; assumes no further consumption.
     Includes reserve allowance.
-  CODEX: 6.4% available now (estimate) / 49.3% weekly left; Unavailable now - see details; native launches; managed sessions need adoption evidence
+  CODEX: 6.4% available now (estimate) / 49.3% weekly left; Held back - every account is below its switch margin; native launches; managed sessions need adoption evidence
     Capacity: 6.4% available now (estimate) / 49.3% weekly left; normal policy
     Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
     Next reset: +54% available at 2026-09-12T14:00:00.0000000+00:00; assumes no further consumption.
@@ -2016,7 +2016,7 @@ window:
 title: HotPl8 - manual / no collector evidence
 announces: no
 window:
-  CLAUDE: 45.6% available now (estimate) / 13.7% weekly left; Unavailable now - see details; automatic selection on
+  CLAUDE: 45.6% available now (estimate) / 13.7% weekly left; Held back - every account is below its switch margin; automatic selection on
     Capacity: 45.6% available now (estimate) / 13.7% weekly left; normal policy
     Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
     Includes reserve allowance.
