@@ -1,78 +1,92 @@
-// Regenerate the two Laffy drawings for the terminal. Only the JSON ships.
-// Each character is one pixel. Spaces leave the layer underneath intact.
+// Regenerate both native pixel grids with node scripts/laffy.mjs.
+// Spaces leave the layer underneath intact. Palette keys are case-insensitive.
 import { writeFileSync } from 'node:fs'
 
-// Palette keys must also be unique in case-insensitive JSON readers.
 const palette = {
   ',': '18;23;35',     // sky
-  X: '50;40;76',       // outline
-  w: '255;250;242',    // fur
-  s: '216;207;229',    // shadow
-  g: '163;154;186',    // stripes
-  p: '255;164;186',    // ears and cheeks
-  e: '39;32;62',       // eyes
+  X: '0;0;0',          // outline
+  w: '255;250;242',    // warm white coat
+  s: '211;211;226',    // silver
+  g: '143;142;166',    // stripes
+  p: '255;175;199',    // ears and cheeks
   '.': '255;255;255',
-  b: '57;154;248',
-  c: '251;92;93',      // collar
+  b: '57;154;248',     // eyes
+  c: '255;51;153',     // collar
   o: '255;194;64',     // bell
-  R: '255;101;132', A: '255;155;78', Y: '255;233;117',
-  M: '90;228;159', L: '86;194;255', V: '170;132;255'
+  R: '255;0;0', A: '255;153;0', Y: '255;255;0',
+  M: '51;255;0', L: '0;153;255', V: '102;51;255'
 }
 
+// Two steps per second. Laffy leans forward for one frame before dipping.
+const forward = [0, 1, 1, 1, 0, 0]
+const down = [0, 0, 1, 1, 1, 0]
+const stride = [0, 1, 1, 0, -1, -1]
 const full = {
   width: 48, height: 18, period: 16,
-  bands: 'RRAAYYMMLLVV',
+  bands: 'RAYYMMLV',
   head: [
-    ' XXX         XXX',
-    ' XggX       XggX',
-    ' XgpgXXXXXXXgpgX',
-    ' XggwwgwggwgwwgX',
-    ' XwwwwwwggwwwwwX',
-    'XwwwwwwwwwwwwwwwX',
-    'Xgww.eewwww.eewgX',
-    'XwwweeewwwweeewwX',
-    'XwwwbbbwwwwbbbwwX',
-    'XwppwwwwppwwwwppX',
-    ' XwwwwwewwewwwwX',
-    '  XswwwweewwwsX',
-    '   XXsssssssXX',
-    '     XXXXXXX'
+    ' XX       XX',
+    ' XgX     XgX',
+    ' XgpXXXXXpgX',
+    'XsswsgggswssX',
+    'XwwwwsgswwwwX',
+    'Xww.XwwwX.wwX',
+    'XwwbXwwwXbwwX',
+    'XppwwwpwwwppX',
+    ' XwwXwXwXwwX',
+    '  XwwXwXwwX',
+    '   XXXXXXX'
   ],
   body: [
-    '    XXXXXXXX',
-    '  XXggwwggwwX',
-    ' XwwggwwggwcX',
-    ' XwwwwwwgcwXX',
-    'XggwwwwwwcXXX',
-    'XwwwwwwwwcXXX',
-    'XwwwwwwwwcXXX',
-    ' XswwwwwwcXX',
-    '  XsssssX.oX',
-    '   XXXXXXooX',
-    '         XX'
+    '    XXXXXXXXXXX',
+    '  XXsggssggssssXXX',
+    ' XwwssgsssgswwwwwwX',
+    'XggwwwswwwswwwwwwwX',
+    'XsswwwwwwwwwwwwwwwX',
+    'XwwwwwwwwwwwwwwwwwwX',
+    'XggwwwwwwwwwwwwwwwwX',
+    ' XswwwwwwwwwwwwwwwwX',
+    ' XwwwssssssswwwwwwwX',
+    ' XwwXXXXXXXXXXXXXXXX'
   ],
-  tail: [' XXX','XgggX','XwwwX',' XwwgXX','  XggwwXX','   XwwwgX','    XXXXX'],
-  back: ['   Xggww',' XXwwwwX','XwwwsXX',' XXXX'],
-  front: ['XwwwX','XwwwXX',' XwwwwX','  XXXX'],
-  far: ['XsssX','XsssX',' XXX']
+  collar: ['   c', '  cc', '  c', '  c', '  c', '  cc', ' XoX', '  X'],
+  tail: [
+    [' XXX','XggwX',' XwwgX','  XggwXX','   XwwwgX','    XXXXX'],
+    [' XXX','XggwXX',' XwwwgXX','  XXggwwX','    XXXXX'],
+    ['   XXXXXX',' XXggwwgX','XggwwXXX',' XwXX','  XX'],
+    ['   XXXXX','  XwwwgX',' XggwXX','XwwgX','XggX',' XX'],
+    ['  XXXXXXX',' XggwwggX','XgwwgXXX',' XXXXX'],
+    [' XX','XgwXXXX',' XswggwX','  XXXXXXX']
+  ],
+  paw: ['XwwX','XwwX','XwsX',' XX'],
+  far: ['XssX','XsgX',' XX']
 }
 const compact = {
   width: 32, height: 10, period: 8,
   bands: 'RAYMLV',
   head: [
-    'XX        XX',
-    'XpgXXXXXXgpX',
-    'XgwwgwggwwgX',
-    'Xw.ewwww.ewX',
-    'XpbbwwpwbbpX',
-    ' XwwwwwwwwX',
-    '  XssssssX'
+    'XX       XX',
+    'XgXXXXXXXgX',
+    'XsswgggwssX',
+    'Xw.XwwwX.wX',
+    'XpbXwpwXbpX',
+    ' XwwXwXwwX',
+    '  XwwXwwX',
+    '   XXXXX'
   ],
-  body: ['  XXXXXX',' XggwgwwX','XwwwwwwX','XgwwwwcX','XwwwwwcX',' XssssXX','  XXXXX'],
-  tail: ['XX','XgX',' XwXX','  XggX','   XXX'],
-  back: ['  gw','XwwX',' XX'],
-  front: ['XwwX','XwwwX',' XXX'],
-  far: [' XssX','  XX']
+  body: [
+    '  XXXXXXXXX',
+    ' XssgssgsssX',
+    'XgwwgwwgwwwX',
+    'XswwwwwwwwwX',
+    ' XwwwwwwwwwX',
+    ' XwwsssswwwwX',
+    ' XwwXXXXwwXXX'
+  ],
+  collar: ['  c', '  c', '  c', ' XoX', '  X'],
+  tail: [['XX','XgXXX',' XwsX','  XXX'],[' XXX','XggsX',' XXX'],['  XXX',' XwsX','XgXXX','XX']],
+  paw: ['XwwX',' XX'],
+  far: ['XssX',' XX']
 }
 
 function frame(art, tick) {
@@ -86,35 +100,36 @@ function frame(art, tick) {
     }))
   }
   const step = tick % 6
-  const paw = [0, 1, 1, 0, -1, -1][step]
-  const lift = [1, 1, 0, 0, 0, 1][step]
-  const wag = [0, 0, 1, 2, 2, 2, 2, 1, 1, 0, 0, 0][tick]
+  const paw = stride[step]
+  const bob = down[step]
   const small = art === compact
-  // Continue the tile into the body so there is no gap when the tail lifts.
-  for (let x = 0; x < (small ? 15 : 24); x++) {
-    const wave = Math.floor((x + tick * period / 12) / (period / 2)) % 2
-    const top = (small ? 2 : 3) + wave
-    const underTail = x >= (small ? 10 : 19)
-    const start = underTail ? (small ? 4 : 6) : top
-    const end = small && x >= 12 ? Math.min(7, top + bands.length) : top + bands.length
-    draw(x, start, [...bands.slice(start - top, end - top)])
+  // The trail holds each phase for two ticks. Keep a complete tile before the tail.
+  const phase = Math.floor(tick / 2)
+  // Keep the ribbon one pixel below her back, independent of the higher ears.
+  const inset = small ? 2 : 5
+  for (let x = 0; x < (small ? 14 : 25); x++) {
+    const wave = small ? (x + phase * 2) % period < 4
+      : phase % 2 ? x >= 2 && x < 9 : x < 2 || x >= 10
+    const top = inset + (x < period ? Number(wave) : bob)
+    draw(x, top, [...bands])
   }
   if (small) {
-    draw(8, 1 + Math.floor(wag/2), art.tail)
-    draw(23, 7 + lift, art.far)
-    draw(12, 1 + lift, art.body)
-    draw(10 - paw, 6 + lift, art.back)
-    draw(19 + paw, 6 + lift, art.front)
-    draw(19, lift, art.head)
-    draw(18, 5 + lift, ['c','o'])
+    draw(8, [2, 3, 4, 5, 4, 3][step], art.tail[[0, 1, 2, 2, 1, 0][step]])
+    draw(12, 1 + bob, art.body)
+    draw(17, 8, art.far)
+    draw(13 + paw, 8, art.paw)
+    draw(20 + paw, 8, art.paw)
+    draw(17, 3 + bob, art.collar)
+    draw(20 + forward[step], bob, art.head)
   } else {
-    draw(16, 1 + wag, art.tail)
-    draw(35, 13 + lift, art.far)
-    draw(23, 12 + lift, art.far)
-    draw(20, 4 + lift, art.body)
-    draw(17 - paw, 12 + lift, art.back)
-    draw(31 + paw, 13 + lift, art.front)
-    draw(30, lift, art.head)
+    draw(16, [4, 6, 8, 8, 7, 5][step], art.tail[step])
+    draw(27 - paw, 14 + bob, art.far)
+    draw(37 - paw, 14 + bob, art.far)
+    draw(21, 4 + bob, art.body)
+    draw(22 + paw, 13 + bob, art.paw)
+    draw(32 + paw, 13 + bob, art.paw)
+    draw(31, 6 + bob, art.collar)
+    draw(34 + forward[step], 2 + bob, art.head)
   }
   return rows.map(row => row.join(''))
 }
