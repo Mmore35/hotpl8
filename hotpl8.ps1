@@ -130,10 +130,10 @@ try {
     if ($Command -eq 'help') {
         'nyan: dashboard with animated Nyan Cat; -ReducedMotion / -NoColor supported.'
         'accounts -Operation capacity -Provider claude -Slot 1 -CapacityProfile claude-pro -WeeklyCapacity 1 -FiveHourCapacity 0.1 (supply calibrated values). '
-        'hotpl8 [watch|setup|add|status|refresh|tick|doctor|version|init|enroll|codex]'
+        'hotpl8 [watch|setup|add|renew|status|refresh|tick|doctor|version|init|enroll|codex]'
         'setup: connect your first account; add: connect another account. Native sign-in only when needed.'
         'setup/add -AsJson: durable agent onboarding. See docs/onboarding.md.'
-        'renew [-All | -Slot N]: sign in again to Claude accounts whose sign-in ends within 7 days.'
+        'renew [-All | -Slot N]: renew Claude sign-ins due within 7 days. For the active account, use /login in Claude Code.'
         'watch: cached dashboard; Space freezes the view only.'
         'refresh: collect quotas without switching, warming, or recovery prompts.'
         'tick: collect and apply actions enabled by policy; monitor mode prevents actions.'
@@ -174,8 +174,9 @@ try {
         exit 0
     }
     if($Command -eq 'renew'){
+        if($PSBoundParameters.ContainsKey('Slot') -and $Slot -cnotmatch '^[1-9][0-9]{0,3}$'){throw 'Use a Claude slot number, for example hotpl8 renew -Slot 2.'}
         if($All -and $Slot){throw 'Use -All or -Slot, not both.'}
-        if([Console]::IsInputRedirected -and -not $Interactive){'hotpl8 renew signs you in through your browser; run it in a terminal. Agents send an onboarding begin with renew: true (docs/agent-api.md).';exit 0}
+        if([Console]::IsInputRedirected -and -not $Interactive){'hotpl8 renew signs you in through your browser; run it in a terminal. Agents use onboarding with renew and candidateId (docs/agent-api.md).';exit 0}
         . (Join-Path $PSScriptRoot 'src/onboarding-ui.ps1')
         Show-Hotpl8Renewal $StateDirectory -All:$All -Slot $Slot
         exit 0

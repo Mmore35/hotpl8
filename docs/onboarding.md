@@ -20,7 +20,7 @@ If you have neither account, choose a provider and use its official account flow
 | One usable native account | Start setup. |
 | Several native accounts | Choose the account. |
 | No native sign-in | Complete provider sign-in. |
-| An account says sign-in needed, or its sign-in ends soon | Run `hotpl8 renew` and sign in as that account. |
+| A Claude account needs sign-in or its sign-in ends soon | Run `hotpl8 renew` and sign in as that account. |
 | Missing provider tools | Allow their installation, then sign in if needed. |
 | Both providers | Add each; an agent can manage both operations. |
 | Provider temporarily unavailable | Finish later; the native sign-in is retained. |
@@ -43,11 +43,13 @@ hotpl8 renew -All     # every Claude account
 hotpl8 renew -Slot 2  # one account
 ```
 
-For each account, renew names it, opens Claude's sign-in and, once you have signed in, says when the new sign-in ends. Sign in as the account it names; it is often not the one your browser is signed in to. If the browser signs in as a different account, renew says the named one was not renewed. Renew changes no settings and adds no account you did not ask for, except that an account HotPl8 did not have yet is connected if the browser signs in to it.
+HotPl8 names each account before opening Claude's sign-in page. Choose that account in your browser. If the account or organization differs, HotPl8 stops that renewal before saving it to claude-swap. Retry the named slot using a different browser profile. Renewal never enrolls another account or restores a parked one.
+
+Run the command separately on each computer. HotPl8 shows the new end date when available. On macOS the active account's end date can be hidden in Keychain, so you may need to sign in again without an advance warning.
 
 The account Claude Code is using now is the exception: renew it in Claude Code with `/login`. HotPl8 renews its own stored copy of an account, and its next switch saves Claude Code's live sign-in over that copy, so a renewal of the account in use would be lost. Renew says so instead of opening a sign-in.
 
-An agent renews through the same operation as setup: `begin` with `provider` `claude` and `renew: true` ([JSON interface](agent-api.md#connect-an-account)).
+An agent renews one slot at a time using `begin` with `provider: "claude"`, `renew: true` and a `candidateId` such as `claude-2` ([JSON interface](agent-api.md#connect-an-account)).
 
 ## Close, retry, or cancel
 

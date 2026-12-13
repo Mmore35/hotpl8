@@ -220,12 +220,27 @@ try{
         $script:candidates=@(Candidate kept $true claude)
         Reject {Invoke-Hotpl8Onboarding $script:directory begin '' codex -Renew}
         Reject {Invoke-Hotpl8Onboarding $script:directory status $r.operationId -Renew}
-        $renew=Invoke-Hotpl8Onboarding $script:directory begin '' claude -Renew
+        Reject {Invoke-Hotpl8Onboarding $script:directory begin '' claude -Renew}
+        Reject {Invoke-Hotpl8Onboarding $script:directory begin '' claude claude-2 -Renew -NewAccount}
+        $renew=Invoke-Hotpl8Onboarding $script:directory begin '' claude claude-2 -Renew
+        $other=Invoke-Hotpl8Onboarding $script:directory begin '' claude claude-3 -Renew
+        Assert ($other.operationId -ne $renew.operationId) 'two renewal slots shared a login'
+        Reject {Invoke-Hotpl8Onboarding $script:directory begin $renew.operationId claude claude-3 -Renew}
         Assert ($renew.operationId -ne $r.operationId) 'a renewal joined an ordinary setup'
-        Assert ((Invoke-Hotpl8Onboarding $script:directory begin '' claude -Renew).operationId -eq $renew.operationId) 'a renewal did not resume itself'
+        Assert ((Invoke-Hotpl8Onboarding $script:directory begin '' claude claude-2 -Renew).operationId -eq $renew.operationId) 'a renewal did not resume itself'
         Reject {Invoke-Hotpl8Onboarding $script:directory begin $renew.operationId claude}
         $before=$script:logins;$renew=RunFixture $renew
         Assert ($renew.phase -eq 'ready' -and $script:logins -eq ($before+1)) ('renewal finished as '+$renew.phase+' without a sign-in')
+    }
+    Check 'retry after a different browser identity keeps the target and uses a fresh login' {
+        $d=Join-Path $lab 'renew-retry'
+        $r=Invoke-Hotpl8Onboarding $d begin '' claude claude-2 -Renew
+        $op=Read-Hotpl8Onboarding $d $r.operationId
+        $op.selected=Candidate rejected $false claude
+        Set-Hotpl8OnboardingPhase $d $op failed 'Different account.'
+        $r=Invoke-Hotpl8Onboarding $d retry $r.operationId
+        $op=Read-Hotpl8Onboarding $d $r.operationId
+        Assert ($op.renewId -eq 'claude-2' -and $op.attempt -eq 1 -and -not $op.selected -and $op.action -eq 'login')
     }
     Check 'renew offers the accounts whose sign-in ends within 7 days or needs sign-in' {
         $now=[datetimeoffset]'2026-12-13T12:00:00Z'
@@ -245,13 +260,18 @@ try{
         $d=Join-Path $lab 'renewal';[void][IO.Directory]::CreateDirectory($d)
         $none=(Show-Hotpl8Renewal $d) -join "`n"
         Assert ($none -like '*hotpl8 refresh*') 'no snapshot'
+        Write-Hotpl8Text (Join-Path $d 'status.json') '{"slots":[]}'
+        Assert (((Show-Hotpl8Renewal $d) -join ' ') -like '*hotpl8 add -Provider claude*')
+        Write-Hotpl8Text (Join-Path $d 'status.json') '{"slots":[{"slot":1,"active":true,"status":"ok","signInEndsAt":null}]}'
+        Assert (((Show-Hotpl8Renewal $d) -join ' ') -like '*no visible end date*/login*')
         $soon=[datetimeoffset]::UtcNow.AddDays(3).ToString('o');$late=[datetimeoffset]::UtcNow.AddDays(30).ToString('o')
         Write-Hotpl8Text (Join-Path $d 'status.json') (@{active=1;slots=@(@{slot=1;label='Everyday';active=$true;registered=$true;status='ok';signInEndsAt=$soon},@{slot=2;label='Reserve';active=$false;registered=$true;status='ok';signInEndsAt=$late})}|ConvertTo-Json -Depth 6)
         $script:renewals=0
         function Show-Hotpl8Onboarding {$script:renewals++}
         $said=(Show-Hotpl8Renewal $d) -join "`n"
         Assert ($said -like '*Everyday is the account Claude Code is using now*run /login and sign in as Everyday*' -and $script:renewals -eq 0) $said
-        function Show-Hotpl8Onboarding([string]$Directory,[string]$Provider,[switch]$Renew,[ref]$Outcome) {
+        function Show-Hotpl8Onboarding([string]$Directory,[string]$Provider,[switch]$Renew,[ref]$Outcome,[string]$RenewSlot) {
+            Assert ($Renew -and $RenewSlot -eq '2') 'the requested slot did not reach onboarding'
             $script:renewals++
             $Outcome.Value=[pscustomobject]@{phase='ready';account=[pscustomobject]@{slot=$script:signedIn;signInEndsAt='2027-01-12T12:00:00Z'}}
         }
@@ -271,6 +291,20 @@ try{
         function Show-Hotpl8Onboarding([string]$Directory,[string]$Provider,[switch]$Renew,[ref]$Outcome) {$Outcome.Value=[pscustomobject]@{phase='awaiting_sign_in'}}
         $said=(Show-Hotpl8Renewal $d -Slot 2) -join "`n"
         Assert ($said -like '*Not signed in again yet. Run hotpl8 renew -Slot 2 to try again.') $said
+    }
+    Check 'the terminal starts a separate targeted operation per slot and continues after a mismatch' {
+        $d=Join-Path $lab 'renew-batch';Initialize-Hotpl8Onboarding $d
+        Write-Hotpl8Text (Join-Path $d 'status.json') '{"slots":[{"slot":1,"status":"relogin_required"},{"slot":2,"status":"no_credentials"}]}'
+        function Start-Hotpl8OnboardingWorker($Directory,$Id){
+            $op=Read-Hotpl8Onboarding $Directory $Id
+            if($op.renewId -eq 'claude-1'){Set-Hotpl8OnboardingPhase $Directory $op failed 'Wrong browser account.';return}
+            Assert ($op.renewId -eq 'claude-2')
+            $op.result=[pscustomobject]@{slot='2';enrolled=$true;reconnected=$true}
+            Set-Hotpl8OnboardingPhase $Directory $op ready 'Usage available.'
+        }
+        $said=(Show-Hotpl8Renewal $d) -join ' '
+        Assert ($said -like '*Wrong browser account.*hotpl8 renew -Slot 1*Slot 2 is signed in again.*') $said
+        Assert (@(Get-ChildItem (Join-Path $d 'onboarding') -Filter '*.json').Count -eq 2)
     }
     Check 'a duplicate account offers another login in a new native profile' {
         $r=BeginFixture duplicateflow
@@ -366,7 +400,7 @@ try{
         Assert (-not $response.ok -and $response.error.code -eq 'permission_denied')
     }
     Check 'agent rejects arbitrary paths commands and mistyped write authorization' {
-        foreach($argsValue in @(@{action='begin';path='/arbitrary'},@{action='begin';allowInstall='true'},@{action='sign_in'},@{action='begin';provider='shell'},@{action='submit_code';operationId=('a'*32)},@{action='begin';code='fixture-code#state'},@{action='submit_code';operationId=('a'*32);code=12345678},@{action='begin';provider='codex';renew=$true},@{action='begin';renew=$true},@{action='status';operationId=('a'*32);renew=$true},@{action='begin';provider='claude';renew='true'})){
+        foreach($argsValue in @(@{action='begin';path='/arbitrary'},@{action='begin';allowInstall='true'},@{action='sign_in'},@{action='begin';provider='shell'},@{action='submit_code';operationId=('a'*32)},@{action='begin';code='fixture-code#state'},@{action='submit_code';operationId=('a'*32);code=12345678},@{action='begin';provider='codex';renew=$true},@{action='begin';renew=$true},@{action='status';operationId=('a'*32);renew=$true},@{action='begin';provider='claude';renew='true'},@{action='begin';provider='claude';renew=$true},@{action='begin';provider='claude';renew=$true;candidateId='claude-0'},@{action='begin';provider='claude';renew=$true;candidateId='claude-2';newAccount=$true})){
             $request=[pscustomobject]@{apiVersion=1;operation='onboarding';arguments=([pscustomobject]$argsValue)}
             $response=Invoke-Hotpl8AgentRequest $request $lab
             Assert (-not $response.ok -and $response.error.code -eq 'invalid_arguments')

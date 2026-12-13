@@ -38,7 +38,8 @@ function New-Hotpl8SignInShim([string]$Folder) {
 # The first recorded link that sends the sign-in back to this machine's localhost.
 function Read-Hotpl8SignInLink([string]$Path) {
     if(-not (Test-Path -LiteralPath $Path)){return $null}
-    $text=[IO.File]::ReadAllText($Path)
+    # The worker may see the file while the browser script still has it open.
+    try{$text=[IO.File]::ReadAllText($Path)}catch [IO.IOException]{return $null}
     if($text.Length -gt 65536){return $null}
     foreach($line in $text -split "`r?`n"){
         $value=$line.Trim().Trim('"').Trim()
@@ -50,6 +51,40 @@ function Read-Hotpl8SignInLink([string]$Path) {
     }
     return $null
 }
+function Get-Hotpl8ClaudeRegistration([string]$Directory,[string]$Slot) {
+    $policy=Read-Hotpl8Json (Join-Path $Directory 'policy.json')
+    $registrations=@(Get-Hotpl8ConfiguredProviders $policy|Where-Object driver -EQ 'claude-cswap'|ForEach-Object id)
+    Get-Hotpl8ProviderAccounts $policy|Where-Object {$_.provider -in $registrations -and [string]$_.slot -ceq $Slot}
+}
+# Check the live inventory again after the browser returns. The active account or
+# enrollment may have changed while the user was signing in. cswap add writes the
+# signed-in identity even if it differs from the one the user meant to renew.
+function Test-Hotpl8ClaudeRenewal([string]$Directory,$Operation,$Identity) {
+    $message=$null
+    $slot=([string]$Operation.renewId) -creplace '^claude-',''
+    $registered=@(Get-Hotpl8ClaudeRegistration $Directory $slot)
+    $list=Invoke-Hotpl8Process (Resolve-CswapExecutable '') @('list','--json') (Get-CswapReadTimeoutMs)
+    if($list.exitCode -ne 0){throw 'Native inventory unavailable.'}
+    $data=$list.output|ConvertFrom-Json
+    if($data.schemaVersion -ne 1 -or -not $data.PSObject.Properties['activeAccountNumber']){throw 'Native inventory unsupported.'}
+    $rows=@($data.accounts|Where-Object {[string]$_.number -ceq $slot -and $_.accountType -ne 'api_key'})
+    if($registered.Count -ne 1 -or $rows.Count -ne 1 -or -not $rows[0].email){
+        $message='This Claude account is no longer available for renewal. Run hotpl8 refresh and check your accounts.'
+    }elseif([string]$data.activeAccountNumber -ceq $slot -or $rows[0].active){
+        $message='Claude Code is using this account. Run /login in Claude Code to renew it.'
+    }elseif($Identity){
+        $matches=@($data.accounts|Where-Object {$_.email -eq $Identity.email -and [string]$_.organizationUuid -eq [string]$Identity.orgId})
+        if($matches.Count -ne 1 -or [string]$matches[0].number -cne $slot){
+            $message='The browser signed in to a different account or organization. No account was added or renewed. Retry with the requested account in another browser profile.'
+        }
+    }
+    if($message){
+        $Operation.handoff=$null
+        Set-Hotpl8OnboardingPhase $Directory $Operation failed $message
+        return $false
+    }
+    return $true
+}
 function Add-Hotpl8NativeClaudeAccount([string]$Directory,$Operation,[switch]$Existing) {
     $profile=if($Existing){$env:CLAUDE_CONFIG_DIR}else{$Operation.selected.home}
     $exe=Get-Hotpl8ClaudeExecutable
@@ -57,6 +92,7 @@ function Add-Hotpl8NativeClaudeAccount([string]$Directory,$Operation,[switch]$Ex
     if($status.exitCode -ne 0){return $null}
     $identity=$status.output|ConvertFrom-Json
     if(-not $identity.loggedIn -or $identity.authMethod -ne 'claude.ai' -or -not $identity.email){return $null}
+    if($Operation.renew -and -not (Test-Hotpl8ClaudeRenewal $Directory $Operation $identity)){return $null}
     $cswap=Resolve-CswapExecutable ''
     $capture=Invoke-Hotpl8NativeCapture $cswap @('add') $profile -PreserveProfileBindings:$Existing
     if($capture.exitCode -ne 0){throw 'Native capture did not complete.'}
@@ -117,7 +153,9 @@ function Connect-Hotpl8NativeAccount([string]$Directory,$Operation) {
             if(-not $done){throw 'Native sign-in expired.'}
             return $Operation.selected
         }
+        if($Operation.renew -and -not (Test-Hotpl8ClaudeRenewal $Directory $Operation)){return $null}
         $captured=Add-Hotpl8NativeClaudeAccount $Directory $Operation
+        if($Operation.phase -eq 'failed'){return $null}
         if($captured){return $captured}
         $exe=Get-Hotpl8ClaudeExecutable
         Initialize-Hotpl8LoginReader
@@ -140,7 +178,8 @@ function Connect-Hotpl8NativeAccount([string]$Directory,$Operation) {
             $proc=Start-CodexQuotaProcess $psi
             foreach($reader in @($proc.StandardOutput,$proc.StandardError)){$streams+=@{reader=(New-Object HotPl8.NativeLoginReader($reader.BaseStream));text='';errors=[object]::ReferenceEquals($reader,$proc.StandardError)}}
             $Operation.handoff=$null
-            Set-Hotpl8OnboardingPhase $Directory $Operation 'awaiting_sign_in' $(if($starts -eq 1){'Sign in to Claude in your browser, then paste the code it shows. If the page says a paid plan is required, that account has no Claude subscription; cancel setup or sign in with another account.'}elseif($failure -eq 'rejected'){'Claude did not accept that code. It may have expired or come from an earlier sign-in page. Sign in with the new link and paste its code.'}else{'Claude could not finish that sign-in. Sign in with the new link and paste its code.'})
+            $reason=if($starts -eq 1){''}elseif($failure -eq 'rejected'){'Claude did not accept that code. It may have expired or come from an earlier sign-in page. '}else{'Claude could not finish that sign-in. '}
+            Set-Hotpl8OnboardingPhase $Directory $Operation 'awaiting_sign_in' ($reason+'Preparing the Claude sign-in page.')
             $failure=$null
             while($clock.Elapsed.TotalMinutes -lt 15){
                 # One last read after exit keeps Claude's final outcome line.
@@ -174,8 +213,8 @@ function Connect-Hotpl8NativeAccount([string]$Directory,$Operation) {
                 # the link that finishes by itself rather than offer the paste link first.
                 if($printed -and -not $Operation.handoff -and ($localUrl -or $exited -or $clock.Elapsed.TotalSeconds-$printedAt -ge 3)){
                     $Operation.handoff=[pscustomobject]@{url=$printed;localUrl=$localUrl;code=$null;kind='paste_code';codeReceived=$false;expiresAt=[datetimeoffset]::UtcNow.AddMinutes(15-$clock.Elapsed.TotalMinutes).ToString('o')}
-                    if($localUrl -and $starts -eq 1){Set-Hotpl8OnboardingPhase $Directory $Operation 'awaiting_sign_in' 'Sign in to Claude in your browser. HotPl8 finishes by itself when the page says you are signed in. If the page says a paid plan is required, that account has no Claude subscription; cancel setup or sign in with another account.'}
-                    else{Save-Hotpl8Onboarding $Directory $Operation}
+                    $instruction=if($localUrl){'Sign in to Claude in your browser. HotPl8 finishes by itself.'}else{'Sign in to Claude in your browser, then paste the code it shows.'}
+                    Set-Hotpl8OnboardingPhase $Directory $Operation 'awaiting_sign_in' ($reason+$instruction+' If the page says a paid plan is required, cancel setup or use an account with a Claude subscription.')
                 }elseif($localUrl -and $Operation.handoff -and -not $Operation.handoff.localUrl -and -not $codeSent){
                     $Operation.handoff|Add-Member NoteProperty localUrl $localUrl -Force
                     Save-Hotpl8Onboarding $Directory $Operation
@@ -199,6 +238,7 @@ function Connect-Hotpl8NativeAccount([string]$Directory,$Operation) {
         }
         if(($proc.HasExited -and $proc.ExitCode -ne 0) -or (-not $proc.HasExited -and $null -eq $signedInAt)){throw 'Native sign-in did not complete.'}
         $captured=Add-Hotpl8NativeClaudeAccount $Directory $Operation
+        if($Operation.phase -eq 'failed'){return $null}
         if(-not $captured){throw 'Native sign-in did not complete.'}
         return $captured
     }finally{
@@ -245,9 +285,11 @@ function Complete-Hotpl8OnboardingAccount([string]$Directory,$Operation) {
         if(Test-Hotpl8OnboardingCanceled $Directory $Operation){return}
     if($Operation.provider -eq 'codex'){Register-Hotpl8OnboardingCodex $Directory $Operation}
     else{
-        $policy=Read-Hotpl8Json (Join-Path $Directory 'policy.json')
-        $registrations=@(Get-Hotpl8ConfiguredProviders $policy|Where-Object driver -EQ 'claude-cswap'|ForEach-Object id)
-        $existing=@(Get-Hotpl8ProviderAccounts $policy|Where-Object {$_.provider -in $registrations -and [string]$_.slot -eq $Operation.selected.slot})
+        $existing=@(Get-Hotpl8ClaudeRegistration $Directory $Operation.selected.slot)
+        if($Operation.renew -and ($existing.Count -ne 1 -or $Operation.renewId -cne ('claude-'+$Operation.selected.slot))){
+            Set-Hotpl8OnboardingPhase $Directory $Operation failed 'The selected account changed during sign-in. Check your accounts and try again.'
+            return
+        }
         if($existing.Count){$Operation.selected.enrolled=$true;$Operation.selected.provider=$existing[0].provider}
         # Signing in to an enrolled account that needed sign-in repairs it; it is
         # not a mistaken duplicate. cswap add has already replaced its credential.
@@ -274,8 +316,8 @@ function Complete-Hotpl8OnboardingAccount([string]$Directory,$Operation) {
     # PowerShell gives a lone object no Count, which left every addition pending.
     $rows=@(if($Operation.provider -eq 'codex'){$view.snapshot.providers.codex.slots|Where-Object id -EQ $Operation.selected.slot}else{$view.snapshot.slots|Where-Object slot -EQ $Operation.selected.slot})
     # When this sign-in ends, as the refresh just read it; null where nothing shows a date.
-    if($rows.Count -eq 1 -and $rows[0].PSObject.Properties['signInEndsAt']){$Operation.result|Add-Member NoteProperty signInEndsAt $rows[0].signInEndsAt -Force}
     if($rows.Count -eq 1 -and $rows[0].status -eq 'ok' -and (Test-Hotpl8FreshTimestamp $rows[0].observedAt)){
+        if($rows[0].PSObject.Properties['signInEndsAt']){$Operation.result|Add-Member NoteProperty signInEndsAt $rows[0].signInEndsAt -Force}
         $Operation.result.observed=$true;$Operation.result.status='observed'
         if($Operation.result.alreadyPresent){Set-Hotpl8OnboardingPhase $Directory $Operation 'already_connected' 'This account is already connected. Sign in with another account to add a subscription.'}
         elseif($reconnected){Set-Hotpl8OnboardingPhase $Directory $Operation 'ready' 'Signed in again. Usage is available in HotPl8.'}

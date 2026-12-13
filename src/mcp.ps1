@@ -45,7 +45,7 @@ function Get-Hotpl8McpTools([bool]$AllowPause,[bool]$AllowOnboarding=$false) {
                 action=@{type='string';enum=@('begin','status','choose_provider','choose_account','sign_in','install','retry','cancel','submit_code')}
                 operationId=@{type='string';pattern='^[0-9a-f]{32}$'};provider=@{type='string';enum=@('claude','codex')}
                 candidateId=@{type='string';pattern='^[a-z0-9-]{1,40}$'};newAccount=@{type='boolean'};allowInstall=@{type='boolean'};deviceCode=@{type='boolean'}
-                renew=@{type='boolean';description='begin with provider claude only: sign in again to an account already in HotPl8 (it goes straight to the sign-in).'}
+                renew=@{type='boolean';description='Use begin with provider claude and candidateId claude-N for one enrolled, inactive slot. Omit newAccount.'}
                 code=@{type='string';minLength=3;maxLength=4096;description='submit_code only: the whole code the sign-in page shows (code#state), or that page''s address. Relayed once to the waiting native login; never stored.'}
             }};outputSchema=$outputSchema;annotations=@{readOnlyHint=$false;destructiveHint=$false;idempotentHint=$true;openWorldHint=$true}
         }

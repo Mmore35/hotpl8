@@ -47,6 +47,7 @@ function Get-Hotpl8OnboardingProgress([string]$Directory,[string]$Id) {
         $view=Get-Hotpl8ProviderView $snapshot (Read-Hotpl8Json (Join-Path $Directory 'policy.json')) $op.selected.provider
         $rows=@(if($op.provider -eq 'codex'){$view.snapshot.providers.codex.slots|Where-Object id -EQ $op.selected.slot}else{$view.snapshot.slots|Where-Object slot -EQ $op.selected.slot})
         if($rows.Count -eq 1 -and $rows[0].status -eq 'ok' -and (Test-Hotpl8FreshTimestamp $rows[0].observedAt)){
+            if($op.renew){$op.result|Add-Member NoteProperty signInEndsAt $rows[0].signInEndsAt -Force}
             $op.phase=$(if($op.result.alreadyPresent){'already_connected'}else{'ready'});$op.message=$(if($op.result.reconnected){'Signed in again. Usage is available in HotPl8.'}else{'Account connected. Usage is available in HotPl8.'});$op.result.observed=$true;$op.result.status='observed'
         }
     }
@@ -208,7 +209,8 @@ function Start-Hotpl8OnboardingWorker([string]$Directory,[string]$Id) {
 function Invoke-Hotpl8Onboarding([string]$Directory,[string]$Action='begin',[string]$Id,[string]$Provider,[string]$CandidateId,[switch]$NewAccount,[switch]$AllowInstall,[switch]$DeviceCode,[string]$Code,[switch]$Renew) {
     if($Provider -and $Provider -cnotin @('claude','codex')){throw 'Choose claude or codex.'}
     # Renewing signs in again to an account already in HotPl8: Claude only, whose sign-ins end.
-    if($Renew -and ($Action -ne 'begin' -or $Provider -cne 'claude')){throw 'Renew is a Claude begin.'}
+    if($Renew -and ($Action -ne 'begin' -or $Provider -cne 'claude' -or $NewAccount -or $CandidateId -cnotmatch '^claude-[1-9][0-9]{0,3}$')){throw 'Renew needs a Claude begin and a candidateId such as claude-2.'}
+    $renewId=if($Renew){$CandidateId}else{''}
     if($Action -cnotin @('begin','status','choose_provider','choose_account','sign_in','install','retry','cancel','submit_code')){throw 'Unsupported onboarding action.'}
     if($Id){$null=Get-Hotpl8OnboardingPath $Directory $Id}elseif($Action -ne 'begin'){throw 'Operation ID is required.'}
     if($Action -eq 'status'){return Get-Hotpl8OnboardingResult (Get-Hotpl8OnboardingProgress $Directory $Id)}
@@ -222,7 +224,7 @@ function Invoke-Hotpl8Onboarding([string]$Directory,[string]$Action='begin',[str
             foreach($file in $recent){
                 $old=Read-Hotpl8Json $file.FullName
                 if($old.schemaVersion -eq 1 -and $old.id -cmatch '^[0-9a-f]{32}$'){$old=Get-Hotpl8OnboardingProgress $Directory $old.id}
-                if($old.schemaVersion -eq 1 -and $old.id -cmatch '^[0-9a-f]{32}$' -and $old.phase -notin @('ready','canceled') -and [bool]$old.newAccount -eq [bool]$NewAccount -and [bool]$old.renew -eq [bool]$Renew -and (-not $Provider -or $old.provider -eq $Provider)){$Id=$old.id;break}
+                if($old.schemaVersion -eq 1 -and $old.id -cmatch '^[0-9a-f]{32}$' -and $old.phase -notin @('ready','canceled') -and [bool]$old.newAccount -eq [bool]$NewAccount -and [bool]$old.renew -eq [bool]$Renew -and [string]$old.renewId -ceq $renewId -and (-not $Provider -or $old.provider -eq $Provider)){$Id=$old.id;break}
             }
             if(-not $Id){$Id=[guid]::NewGuid().ToString('N')}
         }
@@ -230,12 +232,12 @@ function Invoke-Hotpl8Onboarding([string]$Directory,[string]$Action='begin',[str
         if(Test-Path -LiteralPath $path){
             $op=Get-Hotpl8OnboardingProgress $Directory $Id
             if($Action -eq 'begin'){
-                if(($Provider -and $op.provider -cne $Provider) -or ([bool]$NewAccount -ne [bool]$op.newAccount) -or ([bool]$Renew -ne [bool]$op.renew)){throw 'Operation ID already used for a different request.'}
+                if(($Provider -and $op.provider -cne $Provider) -or ([bool]$NewAccount -ne [bool]$op.newAccount) -or ([bool]$Renew -ne [bool]$op.renew) -or [string]$op.renewId -cne $renewId){throw 'Operation ID already used for a different request.'}
                 return Get-Hotpl8OnboardingResult $op
             }
         }else{
             if($Action -ne 'begin'){throw 'Onboarding operation not found.'}
-            $op=[pscustomobject]@{schemaVersion=1;id=$Id;provider=$Provider;newAccount=[bool]$NewAccount;renew=[bool]$Renew;allowInstall=[bool]$AllowInstall;deviceCode=[bool]$DeviceCode;attempt=0;phase='preparing';message='Checking this installation.';updatedAt='';candidates=@();dependencies=@();selected=$null;handoff=$null;result=$null;action=$(if($Renew){'login'}else{'discover'})}
+            $op=[pscustomobject]@{schemaVersion=1;id=$Id;provider=$Provider;newAccount=[bool]$NewAccount;renew=[bool]$Renew;renewId=$renewId;allowInstall=[bool]$AllowInstall;deviceCode=[bool]$DeviceCode;attempt=0;phase='preparing';message='Checking this installation.';updatedAt='';candidates=@();dependencies=@();selected=$null;handoff=$null;result=$null;action=$(if($Renew){'login'}else{'discover'})}
         }
         if($Action -eq 'cancel'){
             if($op.phase -eq 'ready'){return Get-Hotpl8OnboardingResult $op}
@@ -284,7 +286,13 @@ function Invoke-Hotpl8Onboarding([string]$Directory,[string]$Action='begin',[str
                     $op.action='login'
                 }
                 'install'{if(-not $AllowInstall){throw 'Dependency installation needs explicit authorization.'};if(-not $op.renew){$op.action='install'}}
-                'retry'{if($op.action -ne 'login'){$op.action=if($op.selected){'enroll'}else{'discover'}}}
+                'retry'{
+                    if($op.renew -and $op.phase -eq 'failed'){
+                        # A rejected browser identity must not be reused on retry.
+                        $op.selected=$null;$op.attempt++;$op.action='login'
+                    }
+                    if($op.action -ne 'login'){$op.action=if($op.selected){'enroll'}else{'discover'}}
+                }
                 default{throw 'Unsupported onboarding action.'}
             }
         }

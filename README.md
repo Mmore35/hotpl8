@@ -82,6 +82,7 @@ Setup reuses an existing native sign-in or opens the provider's login, enrolls t
 ```powershell
 hotpl8            # dashboard (q to quit)
 hotpl8 add        # connect another Claude or Codex account
+hotpl8 renew      # renew Claude sign-ins due within a week
 hotpl8 explain    # why the current account was chosen
 hotpl8 doctor     # offline setup check
 ```
