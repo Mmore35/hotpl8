@@ -256,6 +256,49 @@ try{
         Assert ((@(Get-Hotpl8RenewalTargets $snapshot -All -Now $now).slot -join ',') -eq '1,2,3,4') '-All'
         Assert ((@(Get-Hotpl8RenewalTargets $snapshot -Slot 2 -Now $now).slot -join ',') -eq '2') '-Slot'
     }
+    Check 'renew checks the active sign-in without treating a stale saved copy as a logout' {
+        $d=Join-Path $lab 'active-end';[void][IO.Directory]::CreateDirectory($d)
+        $path=Join-Path $d 'status.json'
+        $row=@{slot=1;active=$true;label='Everyday';status='relogin_required';signInEndsAt=$null;plan=@{identityKey=(Get-Hotpl8Hash 'owner@example.invalid|org-a')}}
+        $snapshot=@{slots=@($row)}
+        Write-Hotpl8Text $path ($snapshot|ConvertTo-Json -Depth 6)
+        $before=[IO.File]::ReadAllText($path)
+        $late=[datetimeoffset]::UtcNow.AddDays(16)
+        $info=@{loggedIn=$true;authMethod='claude.ai';apiProvider='firstParty';email='owner@example.invalid';orgId='org-a';storedClaudeAiLogin=$true;storedLoginOrganizationUuid='org-a';loginExpiresAt=$late.ToString('o')}
+        function Show-Hotpl8Onboarding {throw 'active renewal opened a browser'}
+        function Get-Hotpl8ClaudeExecutable {return 'fixture'}
+        $script:statusReads=0
+        function Invoke-Hotpl8NativeCapture($Executable,$Arguments,$AccountHome,$TimeoutMs,[switch]$PreserveProfileBindings){
+            $script:statusReads++
+            if($Executable -ne 'fixture' -or ($Arguments -join ' ') -ne 'auth status --json' -or -not $PreserveProfileBindings -or $TimeoutMs -ne 5000){throw 'unexpected call'}
+            return @{exitCode=0;output=($info|ConvertTo-Json)}
+        }
+        $said=(Show-Hotpl8Renewal $d) -join ' '
+        Assert ($said.Contains((Format-Hotpl8SignInDate $late)) -and $said -like '*Everyday*Claude Swap*/usage*' -and $said -notmatch '/login|owner@|org-a') $said
+        Assert ($script:statusReads -eq 1 -and [IO.File]::ReadAllText($path) -ceq $before)
+        Assert (((Show-Hotpl8Renewal $d -Slot 1) -join ' ') -like '*/usage*/login*')
+        Assert (((Show-Hotpl8Renewal $d -All) -join ' ') -like '*/usage*/login*')
+        $reads=$script:statusReads
+        Show-Hotpl8Renewal $d -Slot 2|Out-Null
+        Assert ($script:statusReads -eq $reads) 'checked a different slot'
+        $row.status='ok'
+        Write-Hotpl8Text $path ($snapshot|ConvertTo-Json -Depth 6)
+        $said=(Show-Hotpl8Renewal $d) -join ' '
+        Assert ($said -like 'No Claude sign-in is due*' -and $said.Contains((Format-Hotpl8SignInDate $late))) $said
+        $info.loginExpiresAt=[datetimeoffset]::UtcNow.AddDays(3).ToString('o')
+        Assert (((Show-Hotpl8Renewal $d) -join ' ') -like '*Everyday ends*run /login*')
+        foreach($change in @(@{email='other@example.invalid'},@{orgId='org-b';storedLoginOrganizationUuid='org-b'},@{storedLoginOrganizationUuid='org-b'},@{loggedIn=$false},@{storedClaudeAiLogin=$false},@{authMethod='apiKey'},@{apiProvider='other'},@{loginExpiresAt=$null},@{loginExpiresAt='bad'})){
+            $saved=$info.Clone()
+            foreach($key in $change.Keys){$info[$key]=$change[$key]}
+            Assert ($null -eq (Get-Hotpl8ActiveSignInEnd $snapshot)) ('unexpected date for '+($change.Keys -join ','))
+            $info=$saved
+        }
+        function Invoke-Hotpl8NativeCapture {throw 'process_timeout'}
+        $row.status='no_credentials'
+        Write-Hotpl8Text $path ($snapshot|ConvertTo-Json -Depth 6)
+        $said=(Show-Hotpl8Renewal $d) -join ' '
+        Assert ($said -like '*Check /usage*If Claude Code asks*/login*' -and $said -notlike '*process_timeout*') $said
+    }
     Check 'renew leaves the account in use to /login and reports where each renewal ended' {
         $d=Join-Path $lab 'renewal';[void][IO.Directory]::CreateDirectory($d)
         $none=(Show-Hotpl8Renewal $d) -join "`n"

@@ -126,13 +126,30 @@ function ConvertTo-Hotpl8SignInDate($Value) {
     if([datetimeoffset]::TryParse([string]$Value,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::AssumeUniversal,[ref]$date)){return $date}
     return $null
 }
-function Get-Hotpl8RenewalTargets($Snapshot,[switch]$All,[string]$Slot,[datetimeoffset]$Now=[datetimeoffset]::UtcNow) {
+# Only the foreground renewal command consults Claude Code. Its local sign-in
+# date can explain a stale cswap copy but cannot establish quota or eligibility.
+function Get-Hotpl8ActiveSignInEnd($Snapshot,[string]$Slot) {
+    $active=@($Snapshot.slots|Where-Object {$_.active -and $_.registered -ne $false})
+    if($active.Count -ne 1 -or ($Slot -and $Slot -ne [string]$active[0].slot)){return $null}
+    $key=[string]$active[0].plan.identityKey
+    if($key -notmatch '^[0-9a-f]{64}$'){return $null}
+    try{
+        $result=Invoke-Hotpl8NativeCapture (Get-Hotpl8ClaudeExecutable) @('auth','status','--json') $env:CLAUDE_CONFIG_DIR -TimeoutMs 5000 -PreserveProfileBindings
+        if($result.exitCode -ne 0){return $null}
+        $info=$result.output|ConvertFrom-Json -ErrorAction Stop
+        if($info -is [array] -or $info.loggedIn -isnot [bool] -or -not $info.loggedIn -or $info.authMethod -ne 'claude.ai' -or $info.apiProvider -ne 'firstParty'){return $null}
+        if(-not $info.email -or -not $info.orgId -or $info.storedClaudeAiLogin -isnot [bool] -or -not $info.storedClaudeAiLogin -or $info.storedLoginOrganizationUuid -ne $info.orgId){return $null}
+        if((Get-Hotpl8Hash ([string]$info.email+'|'+[string]$info.orgId)) -ne $key){return $null}
+        return ConvertTo-Hotpl8SignInDate $info.loginExpiresAt
+    }catch{return $null}
+}
+function Get-Hotpl8RenewalTargets($Snapshot,[switch]$All,[string]$Slot,[datetimeoffset]$Now=[datetimeoffset]::UtcNow,$ActiveEnd) {
     foreach($row in @($Snapshot.slots|Where-Object {$_ -and $_.registered -ne $false})){
-        $ends=ConvertTo-Hotpl8SignInDate $row.signInEndsAt
+        $ends=if($row.active -and $ActiveEnd){$ActiveEnd}else{ConvertTo-Hotpl8SignInDate $row.signInEndsAt}
         $needs=[string]$row.status -in @('relogin_required','no_credentials','authentication_required')
         $due=$needs -or ($ends -and $ends -le $Now.AddDays(7))
         if($(if($Slot){[string]$row.slot -eq $Slot}else{$All -or $due})){
-            [pscustomobject]@{slot=[string]$row.slot;label=[string]$row.label;active=[bool]$row.active;endsAt=$ends;due=[bool]$due}
+            [pscustomobject]@{slot=[string]$row.slot;label=[string]$row.label;active=[bool]$row.active;endsAt=$ends;due=[bool]$due;needsSignIn=$needs}
         }
     }
 }
@@ -143,10 +160,13 @@ function Format-Hotpl8SignInDate($Date) {
 function Show-Hotpl8Renewal([string]$Directory,[switch]$All,[string]$Slot) {
     $snapshot=Read-Hotpl8Json (Join-Path $Directory 'status.json')
     if(-not $snapshot){'HotPl8 has not read your accounts yet. Run hotpl8 refresh, then hotpl8 renew.';return}
-    $targets=@(Get-Hotpl8RenewalTargets $snapshot -All:$All -Slot $Slot)
+    $activeEnd=Get-Hotpl8ActiveSignInEnd $snapshot $Slot
+    $now=[datetimeoffset]::UtcNow
+    $targets=@(Get-Hotpl8RenewalTargets $snapshot -All:$All -Slot $Slot -ActiveEnd $activeEnd -Now $now)
     if(-not $targets.Count){
         if($Slot){'HotPl8 has no Claude account '+(ConvertTo-Hotpl8SafeText $Slot)+'.'}
         elseif(-not @($snapshot.slots|Where-Object {$_ -and $_.registered -ne $false}).Count){'No Claude accounts are connected. Run hotpl8 add -Provider claude.'}
+        elseif($activeEnd){'No Claude sign-in is due within 7 days. Claude Code reports that the active sign-in ends '+(Format-Hotpl8SignInDate $activeEnd)+'.'}
         elseif(@($snapshot.slots|Where-Object {$_.active -and $_.registered -ne $false -and -not $_.signInEndsAt}).Count){'No known Claude sign-in is due. The active account has no visible end date. To renew it, run /login in Claude Code.'}
         else{'No Claude sign-in is due within 7 days. To sign in again anyway, run hotpl8 renew -All.'}
         return
@@ -158,6 +178,14 @@ function Show-Hotpl8Renewal([string]$Directory,[switch]$All,[string]$Slot) {
         $name=if($labeled){ConvertTo-Hotpl8SafeText $target.label}else{'Slot '+(ConvertTo-Hotpl8SafeText $target.slot)}
         $ends=Format-Hotpl8SignInDate $target.endsAt
         if($target.active){
+            if($activeEnd){'Claude Code reports that the sign-in for '+$name+' ends '+$ends+'.'}
+            if($target.needsSignIn -and (-not $activeEnd -or $activeEnd -gt $now.AddDays(7))){
+                'Claude Swap reports that '+$name+' needs sign-in. Its saved copy can be out of date. Check /usage in Claude Code before signing in again.'
+                if(-not $Slot -and -not $All){
+                    if(-not $activeEnd){'If Claude Code asks you to sign in, run /login there.'}
+                    continue
+                }
+            }
             # HotPl8 renews the stored copy of an account. Claude Code is reading the live
             # sign-in of this one, and HotPl8's next switch saves that live sign-in over the
             # stored copy, so a renewal here would be lost.
