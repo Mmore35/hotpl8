@@ -4,6 +4,12 @@ A versioned JSON command (`hotpl8 agent`) and a local stdio MCP server (`hotpl8 
 
 HotPl8 has a versioned JSON command and an optional local MCP subprocess. Both use the same dispatcher and shared provider decision core. Reads inspect local evidence; they do not collect quota, start provider processes, change accounts, send prompts or validate native login. Read operations remain cache-only. Explicit onboarding operations may start native processes and change enrollment. Windows PowerShell 5.1 and PowerShell 7.5+ on macOS are supported.
 
+## Banked resets
+
+Readiness, status and explain can include `bankedResets` on an account with a current reading. It contains `availableCount` and `source` (`codex`, `manual` or `browser`). A missing field means unknown. A saved reset has no effect on eligibility. The agent API and MCP have no redemption operation.
+
+For a user-requested reset, an agent with shell access can inspect `hotpl8 resets -AsJson`. Check `accounts[].fresh`, the requested slot, the source and the expiration in `bankedResets.credits`. Only on explicit instruction to spend one for that account, use [the manual Codex command](usage.md#banked-resets) with the chosen reference and `-AsJson`. Report the outcome and refresh the readings. Never infer permission from low usage, switch thresholds or a request to check balances. Claude redemption stays in Claude's own interface.
+
 ## JSON command
 
 Pass one request through stdin (close stdin after the request):

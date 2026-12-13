@@ -36,6 +36,7 @@ function Get-Hotpl8ScreenshotFixture([switch]$Operations,[switch]$TwoAccounts,[s
             defaultMeter = 'codex'; recommendedSlot = 'work'
                 slots = @(
                     @{ id = 'work'; label = 'Work'; status = 'ok'; observedAt = $now.AddSeconds(-42).ToString('o')
+                       bankedResets = @{ source = 'codex'; availableCount = 2; credits = @() }
                        buckets = @{ codex = @{ status = 'observed'; windows = @{
                            '300' = @{ usedPercent = 26; remainingPercent = 74; resetsAt = $now.AddHours(2).ToUnixTimeSeconds(); anchorState = 'observed-active' }
                            '10080' = @{ usedPercent = 41; remainingPercent = 59; resetsAt = $now.AddDays(3).ToUnixTimeSeconds(); anchorState = 'observed-active' }
