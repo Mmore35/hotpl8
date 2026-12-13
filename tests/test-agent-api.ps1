@@ -263,9 +263,9 @@ exit 23
             [IO.File]::WriteAllText($fixture,$scriptBody.Replace("`r",""))
             & chmod 700 $fixture
         }
-        $prior=$env:Path
+        $prior=$env:PATH
         try{
-            $env:Path=$dir+[IO.Path]::PathSeparator+$prior
+            $env:PATH=$dir+[IO.Path]::PathSeparator+$prior
             Assert ((Get-Command claude -CommandType Application | Select-Object -First 1).Source -eq $fixture)
             $shell=(Get-Process -Id $PID).Path
             $key=Get-Hotpl8Hash ($dir+'|usage|'+(Get-Hotpl8Hash 'test@example.invalid'))
@@ -283,7 +283,7 @@ exit 23
             $snapshot.slots[0].streamKey='changed';WriteFixture
             $r=Invoke-Hotpl8NativeProcess $shell $words
             Assert ($r.exitCode -eq 1 -and $r.errors -match 'claude_binding_changed') $r.errors
-        }finally{$env:Path=$prior}
+        }finally{$env:PATH=$prior}
     }
     Check 'same dispatcher rereads policy and missing cache produces explicit error' {
         SaveFixture;Assert (Request readiness @{provider='codex'}).data.eligible
