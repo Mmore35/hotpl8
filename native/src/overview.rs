@@ -209,7 +209,8 @@ fn native_overview(snapshot: &V, policy: &V, now: Dto, family: &str, in_use: boo
     {
         // The bar beside this counts what those accounts have left, so "unavailable" read as a
         // contradiction of it (the owner, 2026-12-13): what is left is held back, not gone.
-        // An account with a window used up has nothing to hold back, and stays unavailable.
+        // A used-up window counts as below its margin too (decision.rs), so only the bar
+        // tells held back from gone: with nothing left at all, the provider stays unavailable.
         "Held back - every account is below its switch margin"
     } else if !ready && !ready_when_read {
         "Unavailable now - see details"
@@ -592,6 +593,10 @@ mod tests {
         // One account below its margin and one whose reading is old: not every account is held back.
         assert_eq!(availability(&[slot(1, true, 79), slot(2, false, 90)]), "Unavailable now - see details");
         assert_eq!(availability(&[slot(1, true, 50), slot(2, true, 90)]), "Ready");
+        // A used-up account beside one below its margin: what the other has left is still held back.
+        assert_eq!(availability(&[slot(1, true, 100), slot(2, true, 90)]), "Held back - every account is below its switch margin");
+        // Nothing left anywhere: nothing is held back.
+        assert_eq!(availability(&[slot(1, true, 100), slot(2, true, 100)]), "Unavailable now - see details");
     }
 
     /// The collector stops reading a provider whose last account was parked; how its last
