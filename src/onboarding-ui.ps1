@@ -110,8 +110,8 @@ function Show-Hotpl8Onboarding([string]$Directory,[string]$Provider,[switch]$New
     }finally{
         if($null -ne $Outcome){$Outcome.Value=$r}
         # Exiting the UI does not abandon a completed sign-in or kill another client's work.
-        if($Renew){if(-not $r.account){'Not signed in again yet. Run hotpl8 renew to try again.'}}
-        elseif($r.phase -notin @('ready','canceled')){'Your progress is saved. Run hotpl8 '+$(if($NewAccount){'add'}else{'setup'})+' to continue.'}
+        # A renewal's caller knows which account it was for, so it says how to try again.
+        if(-not $Renew -and $r.phase -notin @('ready','canceled')){'Your progress is saved. Run hotpl8 '+$(if($NewAccount){'add'}else{'setup'})+' to continue.'}
     }
 }
 
@@ -148,23 +148,27 @@ function Show-Hotpl8Renewal([string]$Directory,[switch]$All,[string]$Slot) {
         return
     }
     foreach($target in $targets){
-        $name=ConvertTo-Hotpl8SafeText $target.label
+        # A label is optional (hotpl8 add -Label), so an account without one is named by its
+        # slot, as the dashboard names it.
+        $labeled=[bool]$target.label
+        $name=if($labeled){ConvertTo-Hotpl8SafeText $target.label}else{'Slot '+(ConvertTo-Hotpl8SafeText $target.slot)}
         $ends=Format-Hotpl8SignInDate $target.endsAt
         if($target.active){
             # HotPl8 renews the stored copy of an account. Claude Code is reading the live
             # sign-in of this one, and HotPl8's next switch saves that live sign-in over the
             # stored copy, so a renewal here would be lost.
-            $name+' is the account Claude Code is using now, so renew it there: in Claude Code, run /login and sign in as '+$name+'.'
+            $name+' is the account Claude Code is using now, so renew it there: in Claude Code, run /login and sign in '+$(if($labeled){'as '+$name}else{'to that account'})+'.'
             continue
         }
         ''
-        'Sign in again as '+$name+$(if($ends){' (its sign-in ends '+$ends+')'})+'. Use that account in the browser.'
+        'Sign in again to '+$name+$(if($ends){' (its sign-in ends '+$ends+')'})+'. Use that account in the browser.'
         $outcome=$null
         Show-Hotpl8Onboarding $Directory claude -Renew -Outcome ([ref]$outcome)
         $account=if($outcome){$outcome.account}
-        if(-not $account){return}
+        $retry='hotpl8 renew -Slot '+(ConvertTo-Hotpl8SafeText $target.slot)
+        if(-not $account){'Not signed in again yet. Run '+$retry+' to try again.';return}
         if([string]$account.slot -ne $target.slot){
-            'The browser signed in as a different account, so '+$name+' was not renewed. Run hotpl8 renew -Slot '+$target.slot+' and use '+$name+' in the browser.'
+            'The browser signed in as a different account, so '+$name+' was not renewed. Run '+$retry+' and use that account in the browser.'
             continue
         }
         $newEnd=Format-Hotpl8SignInDate (ConvertTo-Hotpl8SignInDate $account.signInEndsAt)

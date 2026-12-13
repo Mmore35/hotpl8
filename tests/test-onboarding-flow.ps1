@@ -256,11 +256,21 @@ try{
             $Outcome.Value=[pscustomobject]@{phase='ready';account=[pscustomobject]@{slot=$script:signedIn;signInEndsAt='2027-01-12T12:00:00Z'}}
         }
         $script:signedIn='2';$said=(Show-Hotpl8Renewal $d -Slot 2) -join "`n"
-        Assert ($said -like '*Sign in again as Reserve*Reserve is signed in again. Its sign-in now ends Jan 12, 2027.*' -and $script:renewals -eq 1) $said
+        Assert ($said -like '*Sign in again to Reserve*Reserve is signed in again. Its sign-in now ends Jan 12, 2027.*' -and $script:renewals -eq 1) $said
         $script:signedIn='1';$said=(Show-Hotpl8Renewal $d -Slot 2) -join "`n"
         Assert ($said -like '*different account, so Reserve was not renewed*hotpl8 renew -Slot 2*') $said
         $said=(Show-Hotpl8Renewal $d -Slot 9) -join "`n"
         Assert ($said -like '*no Claude account 9*') $said
+        # An account enrolled without a label is named by its slot, and an unfinished
+        # renewal of an account that is not due yet says how to reach that account again.
+        Write-Hotpl8Text (Join-Path $d 'status.json') (@{active=1;slots=@(@{slot=1;label='';active=$true;registered=$true;status='ok';signInEndsAt=$soon},@{slot=2;label='';active=$false;registered=$true;status='ok';signInEndsAt=$late})}|ConvertTo-Json -Depth 6)
+        $said=(Show-Hotpl8Renewal $d) -join "`n"
+        Assert ($said -like '*Slot 1 is the account Claude Code is using now*sign in to that account.*') $said
+        $script:signedIn='1';$said=(Show-Hotpl8Renewal $d -Slot 2) -join "`n"
+        Assert ($said -like '*Sign in again to Slot 2 (*so Slot 2 was not renewed. Run hotpl8 renew -Slot 2 and use that account*') $said
+        function Show-Hotpl8Onboarding([string]$Directory,[string]$Provider,[switch]$Renew,[ref]$Outcome) {$Outcome.Value=[pscustomobject]@{phase='awaiting_sign_in'}}
+        $said=(Show-Hotpl8Renewal $d -Slot 2) -join "`n"
+        Assert ($said -like '*Not signed in again yet. Run hotpl8 renew -Slot 2 to try again.') $said
     }
     Check 'a duplicate account offers another login in a new native profile' {
         $r=BeginFixture duplicateflow
