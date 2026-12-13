@@ -475,22 +475,46 @@ pub fn read_home(home: &str, program: &Result<PathBuf, &'static str>, timeout_ms
 pub fn read_home_as(home: &str, program: &Result<PathBuf, &'static str>, timeout_ms: u64, asked: &Asked) -> HomeRead {
     let asked = &Asked { directory: asked.directory.filter(|directory| !directory.is_empty()), ..*asked };
     let started = Instant::now();
-    let done = |outcome| HomeRead { elapsed_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX), outcome };
-    let (true, Ok(full_home)) = (Path::new(home).is_dir(), home_path(home)) else { return done(Err("home_missing")) };
+    let outcome = with_home(home, program, timeout_ms, asked.directory, |wire| conversation(wire, home, asked));
+    HomeRead { elapsed_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX), outcome }
+}
+
+/// Only a manual redemption can send a fifth request. Check the account and the
+/// selected credit in the very same locked conversation. Never retry a write.
+pub fn redeem(home: &str, program: &Result<PathBuf, &'static str>, reference: &str, now: crate::time::Dto) -> Result<&'static str, &'static str> {
+    with_home(home, program, READ_BUDGET_MS, None, |wire| {
+        let account = conversation(wire, home, &Asked::default())?;
+        if !account.connection.is_obj() {
+            return Err("unverified_subscription");
+        }
+        let (id, key) = crate::resets::selected(&account, reference, now).ok_or("credit_unavailable_or_account_changed")?;
+        let id = json::text(&id);
+        let request = format!(r#"{{"id":5,"method":"account/rateLimitResetCredit/consume","params":{{"creditId":{id},"idempotencyKey":"{key}"}}}}"#);
+        let reply = wire.ask(5, &request).map_err(|_| "outcome_unknown")?;
+        match member(&reply, "outcome").as_str() {
+            Some("reset") => Ok("reset"),
+            Some("alreadyRedeemed") => Ok("alreadyRedeemed"),
+            Some("noCredit") => Ok("noCredit"),
+            Some("nothingToReset") => Ok("nothingToReset"),
+            _ => Err("outcome_unknown"),
+        }
+    })
+}
+
+fn with_home<T>(home: &str, program: &Result<PathBuf, &'static str>, timeout_ms: u64, directory: Option<&str>, run: impl FnOnce(&mut Wire) -> Result<T, &'static str>) -> Result<T, &'static str> {
+    let started = Instant::now();
+    let (true, Ok(full_home)) = (Path::new(home).is_dir(), home_path(home)) else { return Err("home_missing") };
     // Held until the program has gone: declared first, so let go last.
-    let Ok(_lock) = files::lock(&lock_path(&full_home)) else { return done(Err("home_busy")) };
-    let program = match program {
-        Ok(program) => program,
-        Err(name) => return done(Err(name)),
-    };
-    let Ok(child) = command(program, home, asked.directory).spawn() else { return done(Err("transport_failed")) };
+    let Ok(_lock) = files::lock(&lock_path(&full_home)) else { return Err("home_busy") };
+    let program = program.as_ref().map_err(|name| *name)?;
+    let Ok(child) = command(program, home, directory).spawn() else { return Err("transport_failed") };
     let mut running = Running(child);
-    let (Some(input), Some(output)) = (running.0.stdin.take(), running.0.stdout.take()) else { return done(Err("transport_failed")) };
+    let (Some(input), Some(output)) = (running.0.stdin.take(), running.0.stdout.take()) else { return Err("transport_failed") };
     let (sender, heard) = mpsc::sync_channel(8);
     std::thread::spawn(move || lines(output, |line| sender.send(line).is_ok()));
     // Its input closes before the program is waited for, which is how it is told to leave.
     let mut wire = Wire { input, heard, started, timeout: Duration::from_millis(timeout_ms) };
-    done(conversation(&mut wire, home, asked))
+    run(&mut wire)
 }
 
 #[cfg(test)]
