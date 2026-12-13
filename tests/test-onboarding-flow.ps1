@@ -215,6 +215,53 @@ try{
         $before=$script:logins;$r=Invoke-Hotpl8Onboarding $script:directory sign_in $r.operationId;$r=RunFixture $r
         Assert ($r.phase -eq 'ready' -and $script:logins -eq ($before+1)) 'sign-in did not complete'
     }
+    Check 'renewing goes straight to a Claude sign-in, even with a usable account, and never joins another request' {
+        $r=BeginFixture renew claude
+        $script:candidates=@(Candidate kept $true claude)
+        Reject {Invoke-Hotpl8Onboarding $script:directory begin '' codex -Renew}
+        Reject {Invoke-Hotpl8Onboarding $script:directory status $r.operationId -Renew}
+        $renew=Invoke-Hotpl8Onboarding $script:directory begin '' claude -Renew
+        Assert ($renew.operationId -ne $r.operationId) 'a renewal joined an ordinary setup'
+        Assert ((Invoke-Hotpl8Onboarding $script:directory begin '' claude -Renew).operationId -eq $renew.operationId) 'a renewal did not resume itself'
+        Reject {Invoke-Hotpl8Onboarding $script:directory begin $renew.operationId claude}
+        $before=$script:logins;$renew=RunFixture $renew
+        Assert ($renew.phase -eq 'ready' -and $script:logins -eq ($before+1)) ('renewal finished as '+$renew.phase+' without a sign-in')
+    }
+    Check 'renew offers the accounts whose sign-in ends within 7 days or needs sign-in' {
+        $now=[datetimeoffset]'2026-12-13T12:00:00Z'
+        $snapshot=[pscustomobject]@{slots=@(
+            [pscustomobject]@{slot=1;label='In use';active=$true;registered=$true;status='ok';signInEndsAt='2026-12-16T12:00:00Z'},
+            [pscustomobject]@{slot=2;label='Later';active=$false;registered=$true;status='ok';signInEndsAt='2027-01-02T12:00:00Z'},
+            [pscustomobject]@{slot=3;label='Signed out';active=$false;registered=$true;status='relogin_required';signInEndsAt=$null},
+            [pscustomobject]@{slot=4;label='Soon';active=$false;registered=$true;status='ok';signInEndsAt=[datetime]::Parse('2026-12-18T12:00:00Z',[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::AdjustToUniversal)},
+            [pscustomobject]@{slot=5;label='Not ours';active=$false;registered=$false;status='ok';signInEndsAt='2026-12-14T12:00:00Z'})}
+        $due=@(Get-Hotpl8RenewalTargets $snapshot -Now $now)
+        Assert (($due.slot -join ',') -eq '1,3,4') ('due: '+($due.slot -join ','))
+        Assert ($due[0].active -and -not $due[1].active -and $due[2].endsAt) 'active or date lost'
+        Assert ((@(Get-Hotpl8RenewalTargets $snapshot -All -Now $now).slot -join ',') -eq '1,2,3,4') '-All'
+        Assert ((@(Get-Hotpl8RenewalTargets $snapshot -Slot 2 -Now $now).slot -join ',') -eq '2') '-Slot'
+    }
+    Check 'renew leaves the account in use to /login and reports where each renewal ended' {
+        $d=Join-Path $lab 'renewal';[void][IO.Directory]::CreateDirectory($d)
+        $none=(Show-Hotpl8Renewal $d) -join "`n"
+        Assert ($none -like '*hotpl8 refresh*') 'no snapshot'
+        $soon=[datetimeoffset]::UtcNow.AddDays(3).ToString('o');$late=[datetimeoffset]::UtcNow.AddDays(30).ToString('o')
+        Write-Hotpl8Text (Join-Path $d 'status.json') (@{active=1;slots=@(@{slot=1;label='Everyday';active=$true;registered=$true;status='ok';signInEndsAt=$soon},@{slot=2;label='Reserve';active=$false;registered=$true;status='ok';signInEndsAt=$late})}|ConvertTo-Json -Depth 6)
+        $script:renewals=0
+        function Show-Hotpl8Onboarding {$script:renewals++}
+        $said=(Show-Hotpl8Renewal $d) -join "`n"
+        Assert ($said -like '*Everyday is the account Claude Code is using now*run /login and sign in as Everyday*' -and $script:renewals -eq 0) $said
+        function Show-Hotpl8Onboarding([string]$Directory,[string]$Provider,[switch]$Renew,[ref]$Outcome) {
+            $script:renewals++
+            $Outcome.Value=[pscustomobject]@{phase='ready';account=[pscustomobject]@{slot=$script:signedIn;signInEndsAt='2027-01-12T12:00:00Z'}}
+        }
+        $script:signedIn='2';$said=(Show-Hotpl8Renewal $d -Slot 2) -join "`n"
+        Assert ($said -like '*Sign in again as Reserve*Reserve is signed in again. Its sign-in now ends Jan 12, 2027.*' -and $script:renewals -eq 1) $said
+        $script:signedIn='1';$said=(Show-Hotpl8Renewal $d -Slot 2) -join "`n"
+        Assert ($said -like '*different account, so Reserve was not renewed*hotpl8 renew -Slot 2*') $said
+        $said=(Show-Hotpl8Renewal $d -Slot 9) -join "`n"
+        Assert ($said -like '*no Claude account 9*') $said
+    }
     Check 'a duplicate account offers another login in a new native profile' {
         $r=BeginFixture duplicateflow
         $op=Read-Hotpl8Onboarding $script:directory $r.operationId
@@ -309,7 +356,7 @@ try{
         Assert (-not $response.ok -and $response.error.code -eq 'permission_denied')
     }
     Check 'agent rejects arbitrary paths commands and mistyped write authorization' {
-        foreach($argsValue in @(@{action='begin';path='/arbitrary'},@{action='begin';allowInstall='true'},@{action='sign_in'},@{action='begin';provider='shell'},@{action='submit_code';operationId=('a'*32)},@{action='begin';code='fixture-code#state'},@{action='submit_code';operationId=('a'*32);code=12345678})){
+        foreach($argsValue in @(@{action='begin';path='/arbitrary'},@{action='begin';allowInstall='true'},@{action='sign_in'},@{action='begin';provider='shell'},@{action='submit_code';operationId=('a'*32)},@{action='begin';code='fixture-code#state'},@{action='submit_code';operationId=('a'*32);code=12345678},@{action='begin';provider='codex';renew=$true},@{action='begin';renew=$true},@{action='status';operationId=('a'*32);renew=$true},@{action='begin';provider='claude';renew='true'})){
             $request=[pscustomobject]@{apiVersion=1;operation='onboarding';arguments=([pscustomobject]$argsValue)}
             $response=Invoke-Hotpl8AgentRequest $request $lab
             Assert (-not $response.ok -and $response.error.code -eq 'invalid_arguments')

@@ -3034,7 +3034,7 @@ title: HotPl8 - collector stalled
 announces: yes
 alert: collector | HotPl8 needs attention | collector stalled. Run hotpl8 doctor.
 alert: claude/everyday/weekly | Claude weekly quota may run out | Weekly pace: ahead; ~2h to limit at cycle-average usage; may run out before reset
-alert: claude/2/auth | Claude sign-in needed | Slot 2 needs sign-in. Run: hotpl8 add -Provider claude
+alert: claude/2/auth | Claude sign-in needed | Slot 2 needs sign-in. Run: hotpl8 renew
 alert: claude/no-eligible | No eligible Claude account | Run hotpl8 explain for the recorded reasons.
 alert: codex/work/codex/weekly | Codex weekly quota may run out | Weekly pace: ahead; ~1h to limit at cycle-average usage; may run out before reset
 alert: codex/personal/auth | Codex sign-in needed | Slot personal needs native sign-in.

@@ -304,6 +304,9 @@
                 "deviceCode": {
                   "type": "boolean"
                 },
+                "renew": {
+                  "type": "boolean"
+                },
                 "code": {
                   "type": "string",
                   "maxLength": 4096

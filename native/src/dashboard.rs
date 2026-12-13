@@ -712,7 +712,7 @@ impl Pass<'_> {
             if let Some(notice) = sign_in_notice(&slot.g("signInEndsAt")?, now)? {
                 let label = slot.g("label")?;
                 let name = if label.t()? { label.s()? } else { cat!("Slot ", slot.g("slot")?) };
-                out.push(row(format!("  ! {name} {notice}  ·  hotpl8 add -Provider claude"), Tone::Amber));
+                out.push(row(format!("  ! {name} {notice}  ·  hotpl8 renew"), Tone::Amber));
             }
         }
         for account in filter(&readable, |account| Ok(account.t()? && account.g("slot")?.t()?))? {
@@ -2070,9 +2070,9 @@ pub mod tests {
         assert!(!shown(FLEET).contains("sign-in"));
         assert!(!shown(&ending("2026-09-20")).contains("sign-in"));
         let near = fleet_drawn(&ending("2026-09-13"), FLEET_POLICY, &terminal(100, 100));
-        let warned = near.lines.iter().flat_map(|line| &line.spans).find(|span| span.text.contains("Claude 1 sign-in ends in 3d  ·  hotpl8 add -Provider claude"));
+        let warned = near.lines.iter().flat_map(|line| &line.spans).find(|span| span.text.contains("Claude 1 sign-in ends in 3d  ·  hotpl8 renew"));
         assert_eq!(warned.map(|span| span.tone), Some(Tone::Amber), "{}", page(&near));
-        assert!(shown(&ending("2026-09-09")).contains("Claude 1 sign-in ended  ·  hotpl8 add -Provider claude"));
+        assert!(shown(&ending("2026-09-09")).contains("Claude 1 sign-in ended  ·  hotpl8 renew"));
     }
 
     #[test]

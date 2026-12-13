@@ -18,6 +18,38 @@ function Invoke-Hotpl8NativeCapture([string]$Executable,[string[]]$Arguments,[st
     return Invoke-Hotpl8ProcessInfo (New-Hotpl8OnboardingProcess $Executable $Arguments $AccountHome claude -PreserveProfileBindings:$PreserveProfileBindings) $TimeoutMs
 }
 function Get-Hotpl8ClaudeExecutable {return (Get-Command claude -ErrorAction Stop).Source}
+# Claude hands BROWSER the link it would open itself. That link returns to Claude's own
+# localhost listener, so the sign-in finishes when the page loads, with no code to paste.
+# This private shim only records it: opening it is the client's, because a tab opened by
+# this hidden worker lands behind other windows. Measured with Claude Code 2.1.325 on
+# Windows: one quoted URL argument, from folders with and without spaces in their names.
+function New-Hotpl8SignInShim([string]$Folder) {
+    if($env:OS -eq 'Windows_NT'){
+        $path=Join-Path $Folder 'hotpl8-sign-in.cmd'
+        # %~dp0 keeps the folder out of the script, and the leading redirection adds no space.
+        [IO.File]::WriteAllText($path,"@echo off`r`n>>`"%~dp0sign-in.link`" echo(%*`r`n")
+    }else{
+        $path=Join-Path $Folder 'hotpl8-sign-in'
+        [IO.File]::WriteAllText($path,"#!/bin/sh`nprintf '%s\n' `"`$*`" >> `"`$(dirname `"`$0`")/sign-in.link`"`n")
+        [IO.File]::SetUnixFileMode($path,[IO.UnixFileMode]'UserRead,UserWrite,UserExecute')
+    }
+    return $path
+}
+# The first recorded link that sends the sign-in back to this machine's localhost.
+function Read-Hotpl8SignInLink([string]$Path) {
+    if(-not (Test-Path -LiteralPath $Path)){return $null}
+    $text=[IO.File]::ReadAllText($Path)
+    if($text.Length -gt 65536){return $null}
+    foreach($line in $text -split "`r?`n"){
+        $value=$line.Trim().Trim('"').Trim()
+        if($value -cnotmatch '^https://(?:claude\.com|claude\.ai)/[^\s"]+$'){continue}
+        $uri=$null
+        if(-not [uri]::TryCreate($value,'Absolute',[ref]$uri)){continue}
+        $redirect=[regex]::Match($uri.Query,'[?&]redirect_uri=([^&]+)')
+        if($redirect.Success -and [uri]::UnescapeDataString($redirect.Groups[1].Value) -cmatch '^http://localhost:[0-9]{1,5}/callback$'){return $value}
+    }
+    return $null
+}
 function Add-Hotpl8NativeClaudeAccount([string]$Directory,$Operation,[switch]$Existing) {
     $profile=if($Existing){$env:CLAUDE_CONFIG_DIR}else{$Operation.selected.home}
     $exe=Get-Hotpl8ClaudeExecutable
@@ -91,18 +123,20 @@ function Connect-Hotpl8NativeAccount([string]$Directory,$Operation) {
         Initialize-Hotpl8LoginReader
         # Claude prints a link whose page shows a code to paste back, and keeps
         # stdin open for that code, which submit_code delivers through a private
-        # file. Claude would also open a browser itself, but from this hidden
-        # worker that tab lands behind other windows, so BROWSER points at a path
-        # that never exists and the client opens the printed link in front instead.
+        # file. The link it hands BROWSER (the shim above) finishes by itself on
+        # this machine; the handoff carries it as localUrl, and the printed link
+        # stays for another browser or device.
         # A rejected code ends the native login; a fresh one (new link) replaces it.
         $clock=[Diagnostics.Stopwatch]::StartNew();$codePath=(Get-Hotpl8OnboardingPath $Directory $Operation.id)+'.code'
         $credentials=Join-Path $native '.credentials.json';$starts=0;$failure=$null
+        $shim=New-Hotpl8SignInShim $native;$linkPath=Join-Path $native 'sign-in.link'
         while($true){
-            $starts++;$codeSent=$false;$signedInAt=$null;$streams=@()
+            $starts++;$codeSent=$false;$signedInAt=$null;$streams=@();$printed=$null;$printedAt=$null;$localUrl=$null
             if(Test-Path -LiteralPath $codePath){Remove-Item -LiteralPath $codePath -Force}
+            if(Test-Path -LiteralPath $linkPath){Remove-Item -LiteralPath $linkPath -Force}
             $stamp=if(Test-Path -LiteralPath $credentials){(Get-Item -LiteralPath $credentials).LastWriteTimeUtc}else{$null}
             $psi=New-Hotpl8OnboardingProcess $exe @('auth','login','--claudeai') $native claude
-            $psi.EnvironmentVariables['BROWSER']=Join-Path $native 'hotpl8-opens-sign-in'
+            $psi.EnvironmentVariables['BROWSER']=$shim
             $proc=Start-CodexQuotaProcess $psi
             foreach($reader in @($proc.StandardOutput,$proc.StandardError)){$streams+=@{reader=(New-Object HotPl8.NativeLoginReader($reader.BaseStream));text='';errors=[object]::ReferenceEquals($reader,$proc.StandardError)}}
             $Operation.handoff=$null
@@ -130,13 +164,21 @@ function Connect-Hotpl8NativeAccount([string]$Directory,$Operation) {
                             # A pipe chunk can end halfway through a valid-looking URL.
                             # Wait for the native output delimiter before exposing the handoff.
                             $match=[regex]::Match($stream.text,'https://(?:claude\.com|claude\.ai|platform\.claude\.com|console\.anthropic\.com)/[^\s\x1b]+(?=[\s\x1b])')
-                            if($match.Success -and -not $Operation.handoff){
-                                $Operation.handoff=[pscustomobject]@{url=$match.Value;code=$null;kind='paste_code';codeReceived=$false;expiresAt=[datetimeoffset]::UtcNow.AddMinutes(15-$clock.Elapsed.TotalMinutes).ToString('o')}
-                                Save-Hotpl8Onboarding $Directory $Operation
-                            }
+                            if($match.Success -and -not $printed){$printed=$match.Value;$printedAt=$clock.Elapsed.TotalSeconds}
                         }
                         if($stream.text.Length -gt 16384){$stream.text=$stream.text.Substring($stream.text.Length-8192)}
                     }
+                }
+                if(-not $localUrl){$localUrl=Read-Hotpl8SignInLink $linkPath}
+                # Claude prints its link as it calls BROWSER, so the handoff waits briefly for
+                # the link that finishes by itself rather than offer the paste link first.
+                if($printed -and -not $Operation.handoff -and ($localUrl -or $exited -or $clock.Elapsed.TotalSeconds-$printedAt -ge 3)){
+                    $Operation.handoff=[pscustomobject]@{url=$printed;localUrl=$localUrl;code=$null;kind='paste_code';codeReceived=$false;expiresAt=[datetimeoffset]::UtcNow.AddMinutes(15-$clock.Elapsed.TotalMinutes).ToString('o')}
+                    if($localUrl -and $starts -eq 1){Set-Hotpl8OnboardingPhase $Directory $Operation 'awaiting_sign_in' 'Sign in to Claude in your browser. HotPl8 finishes by itself when the page says you are signed in. If the page says a paid plan is required, that account has no Claude subscription; cancel setup or sign in with another account.'}
+                    else{Save-Hotpl8Onboarding $Directory $Operation}
+                }elseif($localUrl -and $Operation.handoff -and -not $Operation.handoff.localUrl -and -not $codeSent){
+                    $Operation.handoff|Add-Member NoteProperty localUrl $localUrl -Force
+                    Save-Hotpl8Onboarding $Directory $Operation
                 }
                 if($exited){break}
                 if($Operation.handoff -and -not $codeSent -and (Test-Path -LiteralPath $codePath)){
@@ -159,7 +201,10 @@ function Connect-Hotpl8NativeAccount([string]$Directory,$Operation) {
         $captured=Add-Hotpl8NativeClaudeAccount $Directory $Operation
         if(-not $captured){throw 'Native sign-in did not complete.'}
         return $captured
-    }finally{Stop-Hotpl8Process $proc}
+    }finally{
+        Stop-Hotpl8Process $proc
+        if($native){foreach($name in @('hotpl8-sign-in.cmd','hotpl8-sign-in','sign-in.link')){$leftover=Join-Path $native $name;if(Test-Path -LiteralPath $leftover){Remove-Item -LiteralPath $leftover -Force -ErrorAction SilentlyContinue}}}
+    }
 }
 function Register-Hotpl8OnboardingCodex([string]$Directory,$Operation) {
     $path=Join-Path $Directory 'policy.json';$hash=(Get-FileHash $path).Hash
@@ -207,7 +252,8 @@ function Complete-Hotpl8OnboardingAccount([string]$Directory,$Operation) {
         # Signing in to an enrolled account that needed sign-in repairs it; it is
         # not a mistaken duplicate. cswap add has already replaced its credential.
         $before=@($Operation.candidates|Where-Object {$_.provider -eq 'claude' -and [string]$_.slot -eq [string]$Operation.selected.slot})
-        $reconnected=[bool]($existing.Count -and $before.Count -and $before[0].status -in @('relogin_required','no_credentials','authentication_required'))
+        # Renewing asked for exactly this: a new sign-in to an account already in HotPl8.
+        $reconnected=[bool]($existing.Count -and ($Operation.renew -or ($before.Count -and $before[0].status -in @('relogin_required','no_credentials','authentication_required'))))
         if(-not $existing.Count){Add-Hotpl8RegisteredAccount $Directory claude $Operation.selected.slot '' $Operation.selected.label ''|Out-Null}
     }
     }finally{if($commitLock){$commitLock.Dispose()}}
@@ -227,6 +273,8 @@ function Complete-Hotpl8OnboardingAccount([string]$Directory,$Operation) {
     # @() outside the if: a statement's output unrolls a one-row array, and Windows
     # PowerShell gives a lone object no Count, which left every addition pending.
     $rows=@(if($Operation.provider -eq 'codex'){$view.snapshot.providers.codex.slots|Where-Object id -EQ $Operation.selected.slot}else{$view.snapshot.slots|Where-Object slot -EQ $Operation.selected.slot})
+    # When this sign-in ends, as the refresh just read it; null where nothing shows a date.
+    if($rows.Count -eq 1 -and $rows[0].PSObject.Properties['signInEndsAt']){$Operation.result|Add-Member NoteProperty signInEndsAt $rows[0].signInEndsAt -Force}
     if($rows.Count -eq 1 -and $rows[0].status -eq 'ok' -and (Test-Hotpl8FreshTimestamp $rows[0].observedAt)){
         $Operation.result.observed=$true;$Operation.result.status='observed'
         if($Operation.result.alreadyPresent){Set-Hotpl8OnboardingPhase $Directory $Operation 'already_connected' 'This account is already connected. Sign in with another account to add a subscription.'}
