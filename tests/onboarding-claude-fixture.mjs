@@ -4,6 +4,7 @@
 // reports "Invalid code" and keeps waiting; a refused code ends the login.
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 const profile = process.env.CLAUDE_CONFIG_DIR;
 const fixture = JSON.parse(fs.readFileSync(path.join(profile, 'fixture.json'), 'utf8'));
 const startsPath = path.join(profile, 'fixture-starts');
@@ -17,11 +18,18 @@ function complete() {
   fs.writeFileSync(path.join(profile, 'fixture-auth-completed'), 'synthetic success');
   process.exit(0);
 }
-// Claude would open its own background tab through BROWSER; HotPl8 must disable it.
-if (!process.env.BROWSER || !path.isAbsolute(process.env.BROWSER) || fs.existsSync(process.env.BROWSER)) {
-  fail({ reason: 'browser_not_suppressed' });
+// Claude hands BROWSER the link that returns to its localhost listener (measured with
+// Claude Code 2.1.325: one quoted URL). HotPl8 points BROWSER at a private shim that
+// records the link for the client to open in front.
+if (!process.env.BROWSER || !path.isAbsolute(process.env.BROWSER) || !fs.existsSync(process.env.BROWSER)) {
+  fail({ reason: 'browser_shim_missing' });
 }
 const url = 'https://claude.com/cai/oauth/authorize?fixture=' + starts;
+const localUrl = url + '&redirect_uri=http%3A%2F%2Flocalhost%3A5454' + starts + '%2Fcallback&state=s';
+if (fixture.browser !== 'none') {
+  const opened = spawnSync('"' + process.env.BROWSER + '" "' + localUrl + '"', { shell: true, windowsHide: true });
+  if (opened.status !== 0) fail({ reason: 'browser_shim_failed', status: opened.status });
+}
 const good = 'fixture-code-' + starts + '#state';
 // A pipe read may split the URL anywhere; only publish a complete handoff.
 process.stdout.write('Opening browser to sign in…\nIf the browser didn\'t open, visit: ' + url.slice(0, -1));
@@ -57,6 +65,7 @@ function waitFor(test, reason, then) {
 }
 waitFor((op) => op.handoff?.url === url && op.handoff?.kind === 'paste_code', 'handoff_timeout', (operation) => {
   fs.writeFileSync(path.join(profile, 'fixture-message-' + starts), operation.message);
+  fs.writeFileSync(path.join(profile, 'fixture-handoff-' + starts), JSON.stringify(operation.handoff));
   if (!fixture.paste) complete();
   const incomplete = fixture.paste === 'incomplete-once' && starts === 1;
   submit(incomplete ? 'fixture-code-' + starts : good);

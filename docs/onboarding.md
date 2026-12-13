@@ -20,18 +20,36 @@ If you have neither account, choose a provider and use its official account flow
 | One usable native account | Start setup. |
 | Several native accounts | Choose the account. |
 | No native sign-in | Complete provider sign-in. |
-| An account says sign-in needed | Run `hotpl8 add -Provider claude` and sign in as that account. |
+| A Claude account needs sign-in or its sign-in ends soon | Run `hotpl8 renew` and sign in as that account. |
 | Missing provider tools | Allow their installation, then sign in if needed. |
 | Both providers | Add each; an agent can manage both operations. |
 | Provider temporarily unavailable | Finish later; the native sign-in is retained. |
 
 ## Signing in
 
-For Claude, setup opens the sign-in page in your default browser and also prints the link, so you can use another browser or device instead. After you sign in, the page shows a code. Copy all of it, paste it into setup and press Enter, or give it to the agent running setup. The pasted code stays visible so you can check it. Pasting the page's address works too. Setup checks the code's shape first, so a partial copy is refused before it reaches Claude. The code goes once to the waiting `claude` login and is never saved. It is useless without that login. Claude's own browser launch is turned off; from the background setup process its tab would open behind your other windows. If Claude rejects the code (for example, one from an earlier sign-in page), setup says so and prints a new link. If the page says a paid plan is required, that account has no Claude subscription and no code will appear; cancel setup or sign in with another account.
+For Claude, setup opens the sign-in page in your default browser. Sign in there and setup finishes by itself: the page hands the sign-in back to the `claude` login waiting on this computer. Setup also prints a second link for another browser or device. After you sign in through that one, the page shows a code. Copy all of it, paste it into setup and press Enter, or give it to the agent running setup. The pasted code stays visible so you can check it. Pasting the page's address works too. Setup checks the code's shape first, so a partial copy is refused before it reaches Claude. The code goes once to the waiting `claude` login and is never saved. It is useless without that login. Claude's own browser launch is caught instead of run: from the background setup process its tab would open behind your other windows. HotPl8 sets `BROWSER` to a small script in its private folder that writes the link Claude would open to a file there, checks that the link is a Claude sign-in page that returns to `localhost`, and opens it from your terminal. The script and the file are deleted when the login ends. If no link is caught, the code link is the only one, as before. If Claude rejects the code (for example, one from an earlier sign-in page), setup says so and prints a new link. If the page says a paid plan is required, that account has no Claude subscription and no code will appear; cancel setup or sign in with another account.
 
 Signing in to an account that needs sign-in repairs it in place. Setup reports "Signed in again" and refreshes its usage. It does not report the account as a duplicate.
 
 Native authentication can require account selection, consent, MFA, or an organization's approval. Those provider steps cannot be bypassed by HotPl8. Never send passwords or tokens to an agent; the one-time code from Claude's fallback page is the only value setup accepts. Native tools own the credentials; HotPl8 stores references and private operation progress.
+
+## Sign in again when a Claude sign-in ends
+
+A Claude sign-in ends about a month after it was made, and using the account does not move that date ([operations](operations.md#optional-windows-tray) says how HotPl8 reads it). A week ahead, the dashboard, tray and status line say so and name `hotpl8 renew`.
+
+```powershell
+hotpl8 renew          # each Claude account whose sign-in ends within 7 days or needs sign-in
+hotpl8 renew -All     # every Claude account
+hotpl8 renew -Slot 2  # one account
+```
+
+HotPl8 names each account before opening Claude's sign-in page. Choose that account in your browser. If the account or organization differs, HotPl8 stops that renewal before saving it to claude-swap. Retry the named slot using a different browser profile. Renewal never enrolls another account or restores a parked one.
+
+Run the command separately on each computer. HotPl8 shows the new end date when available. On macOS the active account's end date can be hidden in Keychain, so you may need to sign in again without an advance warning.
+
+The account Claude Code is using now is the exception: renew it in Claude Code with `/login`. HotPl8 renews its own stored copy of an account, and its next switch saves Claude Code's live sign-in over that copy, so a renewal of the account in use would be lost. Renew says so instead of opening a sign-in.
+
+An agent renews one slot at a time using `begin` with `provider: "claude"`, `renew: true` and a `candidateId` such as `claude-2` ([JSON interface](agent-api.md#connect-an-account)).
 
 ## Close, retry, or cancel
 
