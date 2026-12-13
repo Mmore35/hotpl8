@@ -45,7 +45,7 @@ automatic selection | answer 1f18e7bdbfb48ace | answer b376ed70220f6b5e | answer
 automatic mode with selection off | answer bb1a303d52ccd1a4 | answer ae7576840975fc06 | answer f3168f2d83e21785 | answer 1bc411bf8cf64b5d
 automatic selection while paused | answer 273b3ad015286d57 | answer b9212beb3bd5c20b | answer 786290d41d3744e4 | answer 636320723a06f351
 policy without a version | answer b528e0483d208e72 | answer ffe2fc360dc98385 | answer 705d94b7e9731756 | answer ac991b607d5dd397
-policy version one | answer cd1c22a24929f858 | answer 8429767e4187c7a2 | answer e82af864ffb7ac2c | answer 90d06dc6bbc2b4cb
+policy version one | answer d9a2cb855546f721 | answer b5a8140ef2c3144f | answer fae93082c3b1ddb7 | answer 97e02dbdc85aec41
 Claude only | answer 3a6d528063bc2e23 | answer ff947b1046c57fcc | answer b33a892b877c1611 | answer a559e5530d490505
 Codex only | answer c5cb721433462124 | answer d97b5fc5a196e9bb | answer f41c94ff2ffb5171 | answer a8d4135595a93737
 no providers configured | answer 410c6b1bc7e6e9c8 | answer 0f80bc0acb17bb9e | answer 4b86fc056f1ecbbb | answer 4b86fc056f1ecbbb
@@ -88,7 +88,7 @@ rotation held | answer 4c205209a2c888fb | answer f3d144c397ece8eb | answer a76af
 rotation hold that ended | answer b9b8c9ff981acfaa | answer a4de4e5cf8aac3b7 | answer 4ff5a120d995cb48 | answer 692771dd98f9cf77
 Codex selection held | answer 76c6ea195a2a94a9 | answer 05a598eae3215759 | answer 66edbbefb6350eb1 | answer 26e052ece26f4fdd
 active account below its margin | answer 1452f37bd3648f5d | answer 2446952557f79f0a | answer 8b082b06bf35d09d | answer 8a5753e4e7491156
-every account below its margin | answer 66e812fda057ef65 | answer 823b4e2116f975fa | answer cee5362efde4e025 | answer 84897390a17c7fcb
+every account below its margin | answer be2ef959bcfcf14f | answer 56de6c37c992483b | answer d81007948661d3fb | answer ba760eda30d5cf20
 no active account | answer 6456bb93e4fd8f28 | answer 97687b1aaa298349 | answer fe7fd88a62e34047 | answer a4515d06e2095fc4
 active account not enrolled | answer 3c084082a7c9232e | answer e1b7e87be9dd20b0 | answer 10fd56f3c8d0e37e | answer 51e96e79e37e7175
 order soonest-reset | answer cb20f0f385333897 | answer b3715a812c910f55 | answer 69967681bc6eb06f | answer 5ed73e87f1fced12
@@ -130,7 +130,7 @@ thirds | answer 6d0dcf991cd6db28 | answer 3dfdf58d2e7c3cf3 | answer 65cc79b9b048
 forecast hours | answer c1674f1127084783 | answer 077a6ce1ac13410b | answer 1d6092ac228073ec | answer f76735ed906de046
 forecast without a time to limit | answer 090a58d8cd9d49a8 | answer 700377825d50748d | answer 1d6092ac228073ec | answer f76735ed906de046
 large whole numbers | answer c1877bfb90775fe2 | answer 9e7854fc788f8465 | answer 1d6092ac228073ec | answer f76735ed906de046
-Codex margin beyond one hundred | answer 688a881ff1249f5c | answer 1027be6f1f691336 | answer 3e81e621b44be224 | answer c4a508295c01f3b8
+Codex margin beyond one hundred | answer d7d6101a5323db75 | answer 9291cb02bc9fc06e | answer cb841523a8dd92f4 | answer d91c2664171d81d6
 stored decisions | answer 7398acdcff3e1e68 | answer cba839a56f35dd8d | answer 169c5598a8535708 | answer 6932d7ddbd7d09a8
 stored decisions for another provider | answer 9df529ddd958f0ec | answer e7f31337a3bb441b | answer 1d6092ac228073ec | answer f76735ed906de046
 announcements | answer 0237a005032dd20f | answer fc882de8cb87e865 | answer 9541a8d14e0baaff | answer 6cd3120282914e58
@@ -156,7 +156,7 @@ empty policy file | stopped dec21719bcd30400 | stopped dec21719bcd30400 | stoppe
 generation time that is not a time | stopped b4deabdef1777552 | stopped b4deabdef1777552 | stopped b4deabdef1777552 | stopped b4deabdef1777552
 labels outside ASCII | answer 6a0c1405519baacd | answer cc952481969b6cc0 | answer 1d6092ac228073ec | answer f76735ed906de046
 number with an exponent | answer 587d67553baf0ebb | answer e9b247e79045ff18 | answer 1d6092ac228073ec | answer 8ae6ec7e01e42821
-readings too small to write without an exponent | answer de1f431532fb7af6 | answer 7fe8870e04d68f86 | answer ad0d514af71869d8 | answer 48acc32269194f31
+readings too small to write without an exponent | answer 7a981eb1c0af68e5 | answer 6d72940ca5ce3830 | answer 4ba1a2b606cbc9d4 | answer 3f55a25d12a56153
 reading too large to write without an exponent | answer 45013c94b4bd5dea | answer bb1d55ccec673d4a | answer 6ca78e9a822be526 | answer 34623a779d42ef07
 text where a percentage belongs | answer 53a2568815098781 | answer 467917560573632b | answer 19c6a865bf3c4c63 | answer db8a150e2b947043
 usage that is an object | answer a04d9f42612b31de | answer 9f28a3430c196433 | answer e2283cd31c0334da | answer b318d135ec7e8ead
