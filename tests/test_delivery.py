@@ -750,6 +750,15 @@ export async function main(config, args) {
         self.assertEqual(len(backups), 1)
         self.assertEqual((backups[0] / "original.txt").read_text(), "retained")
         self.assertEqual(d.read(self.state / "ledger.json"), {"request": 42})
+        # Auto, like a native session, can run during maintenance. A provider's
+        # exit 75 must reach the caller without a second attempt.
+        (release / "hotpl8.ps1").write_text(
+            "$seen=Join-Path $env:HOTPL8_STATE_DIRECTORY 'started'\n"
+            "if(Test-Path -LiteralPath $seen){exit 9}\n"
+            "[IO.File]::WriteAllText($seen,'once')\nexit 75\n")
+        with d.lock(self.root / "runtime.lock"):
+            result = launch([ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(self.root / "app/hotpl8.ps1"), "auto"])
+        self.assertEqual(result.returncode, 75, result.stderr.decode(errors="replace"))
         # A display exits with 75 after a generation change. The stable launcher
         # must hand off in the same console, retaining the requested command.
         next_release = self.root / "releases" / C
