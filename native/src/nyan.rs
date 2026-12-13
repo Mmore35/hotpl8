@@ -276,14 +276,14 @@ mod tests {
         assert!(scene(0.0) != scene(1.0 / 12.0));
         // Twelve frames a second, twelve frames: the cat is where it was a second on, the stars are not.
         assert!(scene(0.0) != scene(1.0));
-        // The upper-half star starts behind the rainbow, wraps around to the right of the cat
+        // The upper-half star starts above the rainbow, wraps around to the right of the cat
         // and moves twelve cells left a second.
         let star = |seconds: f64| {
             let row = sprite.row(HALF, seconds, 108, 0);
             let at = row.iter().position(|span| TWINKLE.contains(&span.tone) && span.background.is_none() && span.text.starts_with('▀'));
             at.map(|at| crate::paint::cells(&text(&row[..at])))
         };
-        assert_eq!((star(0.0), star(1.0), star(1.5)), (None, Some(102), Some(96)));
+        assert_eq!((star(0.0), star(1.0), star(1.5)), (Some(8), Some(102), Some(96)));
     }
 
     #[test]
@@ -294,6 +294,32 @@ mod tests {
                 let next = &art.frames[(tick + 1) % art.frames.len()];
                 let holds = frame.iter().zip(next).all(|(a, b)| a[..art.period] == b[..art.period]);
                 assert_eq!(holds, tick % 2 == 0);
+            }
+        }
+    }
+
+    #[test]
+    fn the_trail_meets_the_outline_below_laffys_back_in_every_pose() {
+        let sprite = shipped();
+        for art in [&sprite.full, &sprite.compact] {
+            for frame in &art.frames {
+                // The first column contains every rainbow ink, plus open sky.
+                let trail = |pixel: Rgb| pixel != BACKGROUND && frame.iter().any(|row| row[0] == pixel);
+                let back = frame.iter().position(|row| row.contains(&[0; 3])).unwrap();
+                let height = frame.iter().filter(|row| trail(row[0])).count();
+                let attachment = back + 1..=back + height;
+                assert!(trail(frame[back + 1][art.period]));
+                for (y, row) in frame.iter().enumerate() {
+                    let join = &row[art.period..];
+                    // The moving tail can cover a whole row of the trail.
+                    if attachment.contains(&y) {
+                        assert_ne!(join[0], BACKGROUND);
+                    }
+                    if let Some(end) = join.iter().rposition(|pixel| trail(*pixel)) {
+                        assert!(attachment.contains(&y));
+                        assert_eq!(join[end + 1], [0; 3]);
+                    }
+                }
             }
         }
     }
