@@ -23,43 +23,39 @@ const down = [0, 0, 1, 1, 1, 0]
 const stride = [0, 1, 1, 0, -1, -1]
 const full = {
   width: 48, height: 18, period: 16,
-  bands: 'RRAAYYMMLLVV',
+  bands: 'RAYYMMLV',
   head: [
-    ' XX          XX',
-    ' XgX        XgX',
-    ' XgpXXXXXXXXpgX',
-    ' XssswsggswsssX',
-    'XwwwwwsggswwwwwX',
-    'XgswwwwwwwwwwsgX',
-    'XwwwX.XwwwX.XwwX',
-    'XwwwXbXwwwXbXwwX',
-    'XwppwwwwpwwwwppX',
-    ' XwwwwXwXwXwwwX',
-    '  XswwwXwXwwsX',
-    '   XXXXXXXXXX'
+    ' XX       XX',
+    ' XgX     XgX',
+    ' XgpXXXXXpgX',
+    'XsswsgggswssX',
+    'XwwwwsgswwwwX',
+    'Xww.XwwwX.wwX',
+    'XwwbXwwwXbwwX',
+    'XppwwwpwwwppX',
+    ' XwwXwXwXwwX',
+    '  XwwXwXwwX',
+    '   XXXXXXX'
   ],
   body: [
-    '     XXXXXXXX',
-    '   XXssggssgsXX',
-    '  XsswwggwwgswsX',
-    ' XwwwwwsgwwswwwwX',
-    ' XgwwwwwswwwwwwwwX',
-    'XgggwwwwwwwwwwwwwX',
-    'XsswwwwwwwwwwwwwwX',
-    'XwwwwwwwwwwwwwwwwX',
-    'XggwwwwwwwwwwwwwX',
-    ' XsgwwwwwwwwwwwwX',
-    ' XswwwwwwwwwwwwwX',
-    '  XwwwsssssswwwX',
-    '  XwwXXXXXXXXwX'
+    '    XXXXXXXXXXX',
+    '  XXsggssggssssXXX',
+    ' XwwssgsssgswwwwwwX',
+    'XggwwwswwwswwwwwwwX',
+    'XsswwwwwwwwwwwwwwwX',
+    'XwwwwwwwwwwwwwwwwwwX',
+    'XggwwwwwwwwwwwwwwwwX',
+    ' XswwwwwwwwwwwwwwwwX',
+    ' XwwwssssssswwwwwwwX',
+    ' XwwXXXXXXXXXXXXXXXX'
   ],
-  collar: ['   cc', '  cc', '  c', '  c', '  c', '  c', '  cc', ' XoX', '  X'],
+  collar: ['   c', '  cc', '  c', '  c', '  c', '  cc', ' XoX', '  X'],
   tail: [
     [' XXX','XggwX',' XwwgX','  XggwXX','   XwwwgX','    XXXXX'],
     [' XXX','XggwXX',' XwwwgXX','  XXggwwX','    XXXXX'],
     ['   XXXXXX',' XXggwwgX','XggwwXXX',' XwXX','  XX'],
     ['   XXXXX','  XwwwgX',' XggwXX','XwwgX','XggX',' XX'],
-    ['  XXXXXXX',' XggwwggX','XgwwgXXX',' XXX'],
+    ['  XXXXXXX',' XggwwggX','XgwwgXXX',' XXXXX'],
     [' XX','XgwXXXX',' XswggwX','  XXXXXXX']
   ],
   paw: ['XwwX','XwwX','XwsX',' XX'],
@@ -69,23 +65,23 @@ const compact = {
   width: 32, height: 10, period: 8,
   bands: 'RAYMLV',
   head: [
-    'XX        XX',
-    'XgXXXXXXXXgX',
-    'XsswsggswssX',
-    'Xw.Xwwww.XwX',
-    'XpbXwwpwbXpX',
-    ' XwwwXwXwwX',
-    '  XwwwXwwX',
-    '   XXXXXX'
+    'XX       XX',
+    'XgXXXXXXXgX',
+    'XsswgggwssX',
+    'Xw.XwwwX.wX',
+    'XpbXwpwXbpX',
+    ' XwwXwXwwX',
+    '  XwwXwwX',
+    '   XXXXX'
   ],
   body: [
-    '  XXXXXXX',
-    ' XssgssgsX',
-    'XwssgssgwwX',
-    'XgwwswwswwX',
-    'XswwwwwwwwX',
-    'XwwwwwwwwwwX',
-    ' XwwwssswwwX'
+    '  XXXXXXXXX',
+    ' XssgssgsssX',
+    'XgwwgwwgwwwX',
+    'XswwwwwwwwwX',
+    ' XwwwwwwwwwX',
+    ' XwwsssswwwwX',
+    ' XwwXXXXwwXXX'
   ],
   collar: ['  c', '  c', '  c', ' XoX', '  X'],
   tail: [['XX','XgXXX',' XwsX','  XXX'],[' XXX','XggsX',' XXX'],['  XXX',' XwsX','XgXXX','XX']],
@@ -109,32 +105,31 @@ function frame(art, tick) {
   const small = art === compact
   // The trail holds each phase for two ticks. Keep a complete tile before the tail.
   const phase = Math.floor(tick / 2)
-  // At the haunches the ribbon moves with Laffy, one pixel inside her outline.
-  const inset = small ? 1 : 2
-  for (let x = 0; x < (small ? 13 : 24); x++) {
+  // Keep the ribbon one pixel below her back, independent of the higher ears.
+  const inset = small ? 2 : 5
+  for (let x = 0; x < (small ? 14 : 25); x++) {
     const wave = small ? (x + phase * 2) % period < 4
       : phase % 2 ? x >= 2 && x < 9 : x < 2 || x >= 10
     const top = inset + (x < period ? Number(wave) : bob)
     draw(x, top, [...bands])
   }
   if (small) {
-    draw(8, [2, 3, 4, 4, 3, 2][step], art.tail[[0, 1, 2, 2, 1, 0][step]])
-    draw(11, bob, art.body)
-    draw(12, 7, ['XwwXXXXwwX']) // Keep both near paws joined to the body.
-    draw(paw < 0 ? 15 : 16, 8, art.far)
-    draw(12 + paw, 8, art.paw)
-    draw(19 + paw, 8, art.paw)
-    draw(16, 3 + bob, art.collar)
-    draw(19 + forward[step], 1 + bob, art.head)
+    draw(8, [2, 3, 4, 5, 4, 3][step], art.tail[[0, 1, 2, 2, 1, 0][step]])
+    draw(12, 1 + bob, art.body)
+    draw(17, 8, art.far)
+    draw(13 + paw, 8, art.paw)
+    draw(20 + paw, 8, art.paw)
+    draw(17, 3 + bob, art.collar)
+    draw(20 + forward[step], bob, art.head)
   } else {
-    draw(16, [4, 5, 8, 8, 7, 5][step], art.tail[step])
+    draw(16, [4, 6, 8, 8, 7, 5][step], art.tail[step])
     draw(27 - paw, 14 + bob, art.far)
-    draw(38 - paw, 14 + bob, art.far)
-    draw(20, 1 + bob, art.body)
+    draw(37 - paw, 14 + bob, art.far)
+    draw(21, 4 + bob, art.body)
     draw(22 + paw, 13 + bob, art.paw)
     draw(32 + paw, 13 + bob, art.paw)
-    draw(28, 5 + bob, art.collar)
-    draw(31 + forward[step], 3 + bob, art.head)
+    draw(31, 6 + bob, art.collar)
+    draw(34 + forward[step], 2 + bob, art.head)
   }
   return rows.map(row => row.join(''))
 }

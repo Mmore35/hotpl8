@@ -301,14 +301,17 @@ mod tests {
     #[test]
     fn the_trail_meets_the_outline_below_laffys_back_in_every_pose() {
         let sprite = shipped();
-        for art in [&sprite.full, &sprite.compact] {
+        for (art, hip, ear) in [(&sprite.full, 26, 36), (&sprite.compact, 15, 21)] {
             for frame in &art.frames {
                 // The first column contains every rainbow ink, plus open sky.
                 let trail = |pixel: Rgb| pixel != BACKGROUND && frame.iter().any(|row| row[0] == pixel);
-                let back = frame.iter().position(|row| row.contains(&[0; 3])).unwrap();
+                // Measure at the hip. The ears rise above the back throughout the stride.
+                let back = frame.iter().position(|row| row[hip] == [0; 3]).unwrap();
+                let tip = frame.iter().position(|row| row[ear] == [0; 3]).unwrap();
+                assert!(tip < back);
                 let height = frame.iter().filter(|row| trail(row[0])).count();
                 let attachment = back + 1..=back + height;
-                assert!(trail(frame[back + 1][art.period]));
+                assert!(trail(frame[back + 1][hip - 4]));
                 for (y, row) in frame.iter().enumerate() {
                     let join = &row[art.period..];
                     // The moving tail can cover a whole row of the trail.
@@ -355,14 +358,14 @@ mod tests {
             // The head leads the body through a one-pixel loop in both grids.
             let dx = [0, 1, 1, 1, 0, 0][tick % 6];
             let dy = [0, 0, 1, 1, 1, 0][tick % 6];
-            for (pixels, x, y, bell_x, bell_y) in [(small, 21, 4, 18, 6), (&sprite.full.frames[tick], 36, 9, 30, 12)] {
+            for (pixels, x, y, bell_x, bell_y) in [(small, 22, 3, 19, 6), (&sprite.full.frames[tick], 37, 7, 33, 12)] {
                 for eye in [x + dx, x + dx + 6] {
                     assert_eq!(pixels[y + dy][eye], [255; 3]);
                     assert_eq!(pixels[y + dy + 1][eye], [57, 154, 248]);
                 }
                 assert_eq!(pixels[bell_y + dy][bell_x], [255, 194, 64]);
             }
-            assert_eq!((small[5 + dy][20 + dx], small[5 + dy][29 + dx]), ([255, 175, 199], [255, 175, 199]));
+            assert_eq!((small[4 + dy][21 + dx], small[4 + dy][29 + dx]), ([255, 175, 199], [255, 175, 199]));
             for (scene, art) in [(Scene { compact: true, cells: false }, &sprite.compact), (HALF, &sprite.full)] {
                 let drawn = |tone: Tone| match tone {
                     Tone::Rgb(rgb) => art.frames[tick].iter().flatten().any(|pixel| *pixel == rgb),
