@@ -235,9 +235,9 @@ try {
     # A launch is the compiled program's, and its rules are tested where they are held
     # (native/src/launch.rs). These start one as a session does, against the stand-in, and
     # read how it ended and what the stand-in recorded of its start.
-    function Launch([string[]]$Words) {
+    function Launch([string[]]$Words,[string]$Command='codex') {
         $env:HOTPL8_TEST_LAUNCH=Join-Path $dir ('launch-'+[guid]::NewGuid().ToString('N')+'.json')
-        $arguments=@('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $root 'hotpl8.ps1'),'codex','-StateDirectory',$dir,'-CodexExecutable',$fake)+$Words
+        $arguments=@('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $root 'hotpl8.ps1'),$Command,'-StateDirectory',$dir,'-CodexExecutable',$fake)+$Words
         $ended=Invoke-Hotpl8NativeProcess 'powershell.exe' $arguments
         $record=if(Test-Path -LiteralPath $env:HOTPL8_TEST_LAUNCH){Read-Hotpl8Json $env:HOTPL8_TEST_LAUNCH}else{$null}
         return [pscustomobject]@{exitCode=$ended.exitCode;errors=$ended.errors.Trim();record=$record}
@@ -248,6 +248,15 @@ try {
         $l=Launch @('test')
         Assert ($l.exitCode -eq 7) $l.errors
         Assert ($l.record.home -eq $homeA -and $l.record.slot -eq 'a' -and ($l.record.args -join '|') -eq 'test')
+    }
+    Check 'auto starts a validated Codex session once and passes the prompt and exit code' {
+        $l=Launch @('test the build & report') 'auto'
+        Assert ($l.exitCode -eq 7) $l.errors
+        Assert ($l.record.home -eq $homeA -and $l.record.slot -eq 'a' -and ($l.record.args -join '|') -eq '--|test the build & report')
+        $l=Launch @('exec') 'auto'
+        Assert ($l.exitCode -eq 7 -and ($l.record.args -join '|') -eq '--|exec') $l.errors
+        $l=Launch @('-Slot','a') 'auto'
+        Assert ($l.exitCode -ne 0 -and -not $l.record)
     }
     Check 'native argument quoting and child home preserved' {
         $env:HOTPL8_TEST_LAUNCH=Join-Path $dir 'launch.json'

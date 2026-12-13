@@ -227,6 +227,64 @@ try{
         Assert (Get-Hotpl8Pause $dir)
         Set-Hotpl8Pause $dir 0 'resume'
     }
+    Check 'auto reads one safe route and starts only the matching Claude login' {
+        SaveFixture
+        if($env:OS -eq 'Windows_NT'){
+            $fixture=Join-Path $dir 'claude.exe'
+            $source=@'
+public static class AutoClaude {
+    public static int Main(string[] args) {
+        if (string.Join(" ",args)=="auth status --json") {
+            System.Console.WriteLine("{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"email\":\"test@example.invalid\"}");
+            return 0;
+        }
+        System.Console.WriteLine(args.Length==0 ? "interactive" : string.Join("|",args));
+        return 23;
+    }
+}
+'@
+            if($PSVersionTable.PSEdition -eq 'Core'){
+                $env:HOTPL8_FIXTURE_SOURCE=$source
+                $env:HOTPL8_FIXTURE_EXE=$fixture
+                try{& powershell.exe -NoProfile -Command 'Add-Type -OutputAssembly $env:HOTPL8_FIXTURE_EXE -OutputType ConsoleApplication -TypeDefinition $env:HOTPL8_FIXTURE_SOURCE'}
+                finally{$env:HOTPL8_FIXTURE_SOURCE=$null;$env:HOTPL8_FIXTURE_EXE=$null}
+            }else{Add-Type -OutputAssembly $fixture -OutputType ConsoleApplication -TypeDefinition $source}
+        }else{
+            $fixture=Join-Path $dir 'claude'
+            $scriptBody=@'
+#!/bin/sh
+if [ "$*" = "auth status --json" ]; then
+    echo '{"loggedIn":true,"authMethod":"claude.ai","email":"test@example.invalid"}'
+    exit 0
+fi
+if [ "$#" -eq 0 ]; then echo interactive; else IFS='|'; echo "$*"; fi
+exit 23
+'@
+            [IO.File]::WriteAllText($fixture,$scriptBody.Replace("`r",""))
+            & chmod 700 $fixture
+        }
+        $prior=$env:Path
+        try{
+            $env:Path=$dir+[IO.Path]::PathSeparator+$prior
+            Assert ((Get-Command claude -CommandType Application | Select-Object -First 1).Source -eq $fixture)
+            $shell=(Get-Process -Id $PID).Path
+            $key=Get-Hotpl8Hash ($dir+'|usage|'+(Get-Hotpl8Hash 'test@example.invalid'))
+            $snapshot.slots[0]|Add-Member NoteProperty streamKey $key
+            WriteFixture
+            $words=@('-NoProfile','-File',(Join-Path $root 'hotpl8.ps1'),'auto','-StateDirectory',$dir)
+            $r=Invoke-Hotpl8NativeProcess $shell ($words+@('-DryRun','-AsJson'))
+            Assert ($r.exitCode -eq 0 -and $r.output -notmatch 'SECRET|PRIVATE|@') ($r.errors+$r.output)
+            $answer=$r.output|ConvertFrom-Json
+            Assert ($answer.provider -eq 'claude' -and $answer.availablePercent -eq 80) $r.output
+            $r=Invoke-Hotpl8NativeProcess $shell ($words+@('hello & goodbye'))
+            Assert ($r.exitCode -eq 23 -and $r.output.Trim() -eq '--|hello & goodbye') ($r.errors+$r.output)
+            $r=Invoke-Hotpl8NativeProcess $shell $words
+            Assert ($r.exitCode -eq 23 -and $r.output.Trim() -eq 'interactive') ($r.errors+$r.output)
+            $snapshot.slots[0].streamKey='changed';WriteFixture
+            $r=Invoke-Hotpl8NativeProcess $shell $words
+            Assert ($r.exitCode -eq 1 -and $r.errors -match 'claude_binding_changed') $r.errors
+        }finally{$env:Path=$prior}
+    }
     Check 'same dispatcher rereads policy and missing cache produces explicit error' {
         SaveFixture;Assert (Request readiness @{provider='codex'}).data.eligible
         $policy.codex|Add-Member NoteProperty disabled @('work') -Force;WriteFixture;Assert (-not (Request readiness @{provider='codex'}).data.eligible)

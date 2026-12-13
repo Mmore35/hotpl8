@@ -185,7 +185,7 @@ impl Marks {
 
 /// The name one account's usage history is kept under. The same account read into another
 /// state directory is another history.
-fn stream_key(state: &str, identity: &str) -> String {
+pub(crate) fn stream_key(state: &str, identity: &str) -> String {
     sha256::hash(&format!("{state}|usage|{identity}"))
 }
 

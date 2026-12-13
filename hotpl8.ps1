@@ -2,7 +2,7 @@
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('watch', 'nyan', 'status', 'refresh', 'tick', 'codex', 'doctor', 'version', 'help', 'init', 'enroll', 'setup', 'add', 'renew', 'explain', 'accounts', 'park', 'unpark', 'pause', 'resume', 'continue', 'capabilities', 'history', 'tray', 'update-check', 'update', 'agent', 'mcp', 'delivery', 'preview', 'observe')]
+    [ValidateSet('watch', 'nyan', 'status', 'refresh', 'tick', 'codex', 'auto', 'doctor', 'version', 'help', 'init', 'enroll', 'setup', 'add', 'renew', 'explain', 'accounts', 'park', 'unpark', 'pause', 'resume', 'continue', 'capabilities', 'history', 'tray', 'update-check', 'update', 'agent', 'mcp', 'delivery', 'preview', 'observe')]
     [string]$Command = 'watch',
     [string]$Slot,
     [string]$Model,
@@ -14,6 +14,8 @@ param(
     [string]$Baseline,
     [string]$CodexExecutable,
     [switch]$AsJson,
+    [switch]$DryRun,
+    [string]$ExcludeProvider,
     [string]$AccountHome,
     [string]$Label,
     [string]$CapacityProfile,
@@ -66,6 +68,10 @@ try {
     # refused here.
     # No Join-Path here: see the note on modules at the top of src/native.ps1.
     . ([IO.Path]::Combine($PSScriptRoot,'src','native.ps1'))
+    if(($DryRun -or $ExcludeProvider) -and $Command -ne 'auto'){
+        [Console]::Error.WriteLine('HotPl8: -DryRun and -ExcludeProvider are only supported by auto.')
+        exit 1
+    }
     # The Mac launcher adds its Codex binding to every request; none of these reads it.
     $plain=switch($Command){
         'version'{@('Command','AsJson','CodexExecutable')}
@@ -84,6 +90,41 @@ try {
     if(($Scenario -or $Baseline) -and $Command -ne 'observe'){throw 'Scenario and Baseline are observe-only.'}
     if($PreviewPolicy -and $Command -notin @('watch','nyan','status','explain')){throw 'PreviewPolicy is display-only.'}
     . (Join-Path $PSScriptRoot 'src/config.ps1')
+    if($Command -eq 'auto'){
+        $allowed=@('Command','CodexArguments','StateDirectory','CodexExecutable','DryRun','AsJson','ExcludeProvider')
+        if(@($PSBoundParameters.Keys|Where-Object{$_ -notin $allowed}).Count -or $CodexArguments.Length -gt 1 -or
+            ($CodexArguments -and $CodexArguments[0] -match '^-') -or (($AsJson -or $ExcludeProvider) -and -not $DryRun)){
+            throw 'Use hotpl8 auto ["prompt"] or hotpl8 auto -DryRun [-AsJson] [-ExcludeProvider ID].'
+        }
+        $StateDirectory=Resolve-Hotpl8StateDirectory $StateDirectory $PSScriptRoot
+        $route=Invoke-Hotpl8Rule 'auto' @{directory=$StateDirectory;exclude=$ExcludeProvider}
+        if($DryRun -and $AsJson){$route|ConvertTo-Json -Compress;exit 0}
+        if(-not $route.provider){throw 'No eligible account for a new session. Check hotpl8 explain or refresh stale readings.'}
+        if($DryRun){$route.provider+' ['+$route.slot+']  '+$route.availablePercent+'% available ('+$route.reason+')';exit 0}
+        # One literal prompt, even if its text is also a native subcommand.
+        if($CodexArguments){$CodexArguments=@('--',$CodexArguments[0])}else{$CodexArguments=@()}
+        if($route.family -eq 'codex'){
+            # -Slot would bypass automatic eligibility. Require the validated choice to agree instead.
+            Exit-Hotpl8NativeCodex $PSScriptRoot $StateDirectory $CodexExecutable $route.provider '' '' $ExecutionContext.SessionState.Path.CurrentLocation.Path $CodexArguments $route.slot
+        }
+        if($route.family -ne 'claude'){throw 'No launcher for this provider.'}
+        . (Join-Path $PSScriptRoot 'src/onboarding-install.ps1')
+        Initialize-Hotpl8OnboardingTools $StateDirectory
+        $claude=(Get-Command claude -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+        if([IO.Path]::GetExtension($claude) -in @('.cmd','.bat')){throw 'Auto requires the native Claude executable.'}
+        $read=Invoke-Hotpl8Process $claude @('auth','status','--json')
+        if($read.exitCode -ne 0){throw 'Could not verify the native Claude sign-in.'}
+        try{$login=ConvertFrom-Hotpl8Json $read.output}catch{throw 'Could not read the native Claude sign-in.'}
+        if($login.loggedIn -isnot [bool] -or -not $login.loggedIn -or $login.authMethod -ne 'claude.ai' -or
+            $login.email -isnot [string] -or -not $login.email){
+            throw 'Auto requires a signed-in Claude subscription.'
+        }
+        $expected=@{provider=$route.provider;slot=$route.slot;identity=(Get-Hotpl8Hash $login.email)
+            account=(Get-Hotpl8Hash ($login.email+'|'+[string]$login.orgId))}
+        $null=Invoke-Hotpl8Rule 'auto' @{directory=$StateDirectory;expected=$expected}
+        $result=Invoke-Hotpl8NativeProcess $claude $CodexArguments -Attended -WorkingDirectory $ExecutionContext.SessionState.Path.CurrentLocation.Path
+        exit $result.exitCode
+    }
     . (Join-Path $PSScriptRoot 'src/diagnostics.ps1')
     . (Join-Path $PSScriptRoot 'src/providers/codex.ps1')
     . (Join-Path $PSScriptRoot 'src/management.ps1')
@@ -141,6 +182,7 @@ try {
         'doctor -AsJson: redacted offline diagnostics; no login or quota calls.'
         'init: create the default policy if none exists: automatic switching and continue on, warming off.'
         'enroll -Slot main -AccountHome PATH: enroll an already signed-in native Codex home.'
+        'auto ["prompt"] starts a new Claude or Codex session. auto -DryRun [-AsJson] only reads the cache.'
         'codex [-Slot ID] [-Model ID] [native arguments]; resume requires -Slot.'
         'All commands accept -StateDirectory PATH. See docs/usage.md.'
         'setup [-Interactive]: guided enrollment for either provider.'

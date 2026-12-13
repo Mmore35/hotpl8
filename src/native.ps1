@@ -8,11 +8,12 @@
 # in hotpl8.ps1 call .NET directly.
 # -Attended gives the reader this terminal as it is, keys and screen, and collects nothing.
 # -Asked is the whole of what the program reads, and without it the program reads nothing.
-function Invoke-Hotpl8NativeProcess([string]$Path,[string[]]$Arguments,[switch]$Attended,[string]$Asked) {
+function Invoke-Hotpl8NativeProcess([string]$Path,[string[]]$Arguments,[switch]$Attended,[string]$Asked,[string]$WorkingDirectory) {
     $process=$null
     try{
         $info=[Diagnostics.ProcessStartInfo]::new()
         $info.FileName=$Path
+        if($WorkingDirectory){$info.WorkingDirectory=$WorkingDirectory}
         # Windows CRT quoting, also understood by .NET's Unix Arguments parser.
         $info.Arguments=(@($Arguments|ForEach-Object{
             if($_.Length -gt 0 -and $_ -notmatch '[\s"]'){$_}
@@ -106,11 +107,12 @@ function Exit-Hotpl8NativeDashboard([string]$Root,[string]$Command,[string]$Stat
 # Ends codex as Codex ends it. The reader chooses the account, reads its home and starts
 # Codex on this terminal, in the directory this session is in. The words after -- are
 # Codex's, as they were written.
-function Exit-Hotpl8NativeCodex([string]$Root,[string]$StateDirectory,[string]$CodexExecutable,[string]$Provider,[string]$Slot,[string]$Model,[string]$Directory,[string[]]$Words) {
+function Exit-Hotpl8NativeCodex([string]$Root,[string]$StateDirectory,[string]$CodexExecutable,[string]$Provider,[string]$Slot,[string]$Model,[string]$Directory,[string[]]$Words,[string]$ExpectedSlot) {
     $arguments=@('codex','--root',$Root,'--provider',$Provider,'--directory',$Directory)
     if($StateDirectory){$arguments+=@('--state',$StateDirectory)}
     if($CodexExecutable){$arguments+=@('--codex',$CodexExecutable)}
     if($Slot){$arguments+=@('--slot',$Slot)}
+    if($ExpectedSlot){$arguments+=@('--expected-slot',$ExpectedSlot)}
     if($Model){$arguments+=@('--model',$Model)}
     $arguments+='--'
     if($Words){$arguments+=$Words}

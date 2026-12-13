@@ -325,6 +325,7 @@ struct Started {
     codex: Option<String>,
     provider: String,
     slot: String,
+    expected_slot: String,
     model: String,
     directory: Option<PathBuf>,
     words: Vec<String>,
@@ -333,8 +334,8 @@ struct Started {
 /// `codex --root <dir> [--state <dir>] [--codex <program>] [--provider <id>] [--slot <id>]
 /// [--model <name>] [--directory <dir>] [-- <the words for Codex>]`
 fn spelled(arguments: &[OsString]) -> Option<Started> {
-    const NAMES: [&str; 7] = ["--root", "--state", "--codex", "--provider", "--slot", "--model", "--directory"];
-    let mut values: [Option<&OsString>; 7] = [None; 7];
+    const NAMES: [&str; 8] = ["--root", "--state", "--codex", "--provider", "--slot", "--model", "--directory", "--expected-slot"];
+    let mut values: [Option<&OsString>; 8] = [None; 8];
     let mut words = Vec::new();
     let mut rest = arguments.iter();
     while let Some(word) = rest.next() {
@@ -368,6 +369,7 @@ fn spelled(arguments: &[OsString]) -> Option<Started> {
         },
         provider: text(3, "codex")?,
         slot: text(4, "")?,
+        expected_slot: text(7, "")?,
         model: text(5, "")?,
         directory: path(6)?,
         words,
@@ -405,6 +407,9 @@ pub fn started(arguments: &[OsString]) -> Result<i32, String> {
         clock: &Dto::now,
     })
     .map_err(said)?;
+    if !started.expected_slot.is_empty() && prepared.slot != started.expected_slot {
+        return Err("Codex selection changed since Auto chose this account. Run hotpl8 auto again.".to_string());
+    }
     run(&prepared, &working)
 }
 

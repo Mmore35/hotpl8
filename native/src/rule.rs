@@ -240,6 +240,7 @@ pub fn answer(question: &str, root: &Path, asked: &V, machine: &Machine) -> R<V>
         },
         "codex.budget" => V::I64(READ_BUDGET_MS as i64),
         "codex.read" => codex_read(asked, machine)?,
+        "auto" => agent::auto_route(&place(asked, "directory")?, now()?, asked)?,
         "doctor" => doctor::facts(root, &place(asked, "directory")?, found(), now()?)?,
         "capabilities" => doctor::capabilities(root, &place(asked, "directory")?, found(), now()?)?,
         "event" => {

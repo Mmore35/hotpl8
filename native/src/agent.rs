@@ -495,6 +495,107 @@ fn readiness(policy: &V, snapshot: &V, directory: &Path, provider: &str, model: 
     Ok(result)
 }
 
+// Each provider keeps its own policy. Only compare accounts that can start a
+// session now. In particular, a proposed global Claude switch has not happened.
+struct Candidate {
+    provider: String,
+    family: String,
+    slot: String,
+    reserve: bool,
+    critical: bool,
+    percent: f64,
+}
+
+fn best_route(mut choices: Vec<Candidate>) -> V {
+    choices.sort_by(|a, b| {
+        (a.reserve, a.critical).cmp(&(b.reserve, b.critical))
+            .then_with(|| b.percent.total_cmp(&a.percent))
+            .then_with(|| a.provider.cmp(&b.provider))
+    });
+    let Some(best) = choices.first() else {
+        return obj! {"provider" => V::Null, "slot" => V::Null, "availablePercent" => V::Null, "reason" => "no_eligible_account"};
+    };
+    let reason = match choices.get(1) {
+        None => "only_eligible",
+        Some(other) if best.reserve != other.reserve => "work_over_reserve",
+        Some(other) if best.critical != other.critical => "healthy_over_critical",
+        Some(other) if best.percent != other.percent => "more_available",
+        _ => "provider_tiebreak",
+    };
+    obj! {
+        "provider" => best.provider.clone(), "family" => best.family.clone(), "slot" => best.slot.clone(),
+        "availablePercent" => V::Dbl(best.percent), "reason" => reason,
+    }
+}
+
+pub fn auto_route(directory: &Path, now: Dto, request: &V) -> R<V> {
+    match choose_route(directory, now, &request.g("expected")?, &request.g("exclude")?) {
+        Ok(route) => Ok(route),
+        Err(Refusal::Code(code)) => fail(format!("Auto cannot read current account readiness ({code}). Run hotpl8 doctor.")),
+        Err(Refusal::Stop(stop)) => Err(stop),
+    }
+}
+
+fn choose_route(directory: &Path, now: Dto, expected: &V, exclude: &V) -> A<V> {
+    if exclude.t()? {
+        crate::registry::provider_definition(&exclude.s()?)?;
+    }
+    let policy = &read_policy(directory)?;
+    let snapshot = &read_snapshot(directory)?;
+    let mut choices = Vec::new();
+    for registration in configured_providers(policy, false)? {
+        let provider = registration.g("id")?.s()?;
+        if exclude.ceq_s(&provider)? {
+            continue;
+        }
+        let view = provider_view(snapshot, policy, &provider, &[])?;
+        let family = view.g("provider")?.s()?;
+        let state = provider_state_directory(directory, &provider)?;
+        let (settings, observations) = (view.g("policy")?, view.g("snapshot")?);
+        if family == "codex" && !crate::capacity::fresh_timestamp(&observations.path(&["providers", "codex", "observedAt"])?, now)? {
+            continue;
+        }
+        let ready = native_readiness(&settings, &observations, &state, &family, "", now, directory)?;
+        let selected = ready.g("selectedSlot")?;
+        if !selected.t()? || (family == "claude" && selected.cne(&ready.g("activeSlot")?)?) {
+            continue;
+        }
+        if expected.t()? && family == "claude" && expected.g("provider")?.ceq_s(&provider)? {
+            let key = crate::claude_tick::stream_key(&state.to_string_lossy(), &expected.g("identity")?.s()?);
+            let bound = filter(&observations.g("slots")?.arr(), |s| {
+                let account = s.path(&["plan", "identityKey"])?;
+                Ok(s.g("slot")?.sv()?.ceq(&selected)? && s.g("streamKey")?.ceq_s(&key)?
+                    && (!account.t()? || account.ceq(&expected.g("account")?)?))
+            })?;
+            if bound.len() != 1 || selected.cne(&expected.g("slot")?)? {
+                return Err(Refusal::Code("claude_binding_changed"));
+            }
+        }
+        let part = if family == "claude" { settings } else { settings.g("codex")? };
+        let accounts = capacity_accounts(&observations, &part, &family, now, &ready.g("meter")?.s()?, true)?;
+        for row in accounts {
+            if row.g("slot")?.cne(&selected)? || !row.g("scaled")?.t()? || row.g("blocked")?.t()? {
+                continue;
+            }
+            // Same units and weekly/model caps as Available now, for one slot.
+            let percent = row.g("gross")?.dbl()? / row.g("weekly")?.dbl()? * 100.0;
+            if percent.is_finite() && percent > 0.0 {
+                choices.push(Candidate {
+                    provider: provider.clone(), family: family.clone(), slot: selected.s()?,
+                    reserve: row.g("reserve")?.t()?, critical: ready.g("critical")?.t()?, percent: round3(percent.min(100.0))?,
+                });
+            }
+        }
+    }
+    let result = best_route(choices);
+    if expected.t()? && (result.g("family")?.ne_s("claude")? || result.g("provider")?.cne(&expected.g("provider")?)?) {
+        return Err(Refusal::Code("route_changed"));
+    }
+    result.add_member("automationPaused", agent_pause(directory, now)?.g("active")?, false)?;
+    result.add_member("monitorOnly", policy.g("mode")?.eq_s("monitor")?.into(), false)?;
+    Ok(result)
+}
+
 /// `$left -gt $right` of two times as the interface writes them, either of which may be none.
 fn later(left: &V, right: &V) -> R<bool> {
     Ok(match (left.as_str(), right.as_str()) {
@@ -615,6 +716,54 @@ pub mod tests {
     }
     fn ready(directory: &Path, provider: &str) -> V {
         asked_at(directory, "readiness", provider, "", noon()).g("data").ok().unwrap()
+    }
+    #[test]
+    fn auto_compares_only_selected_accounts_and_expires_without_collecting() {
+        let directory = state("agent-auto");
+        let route = || auto_route(&directory, noon(), &V::Null).unwrap_or_else(|e| panic!("{}", e.message()));
+        assert!(auto_route(&directory, noon(), &obj! {"exclude" => "unknown"}).is_err());
+        assert_eq!(is(&route(), &["provider"]), r#"{"is":"claude"}"#);
+        changed(&directory, "status.json", |s| put(s, &["providers", "codex"], "observedAt", NOON.into()));
+        let result = route();
+        assert_eq!(is(&result, &["provider"]), r#"{"is":"codex"}"#);
+        assert_eq!(is(&result, &["slot"]), r#"{"is":"work"}"#);
+        assert_eq!(is(&result, &["availablePercent"]), r#"{"is":74}"#);
+        let stale = auto_route(&directory, noon().plus_seconds(3600).ok().unwrap(), &V::Null).ok().unwrap();
+        assert_eq!(is(&stale, &["provider"]), r#"{"is":null}"#);
+        changed(&directory, "status.json", |status| {
+            put(status, &["providers", "codex"], "slots", Vec::<V>::new().into());
+            let key = crate::claude_tick::stream_key(&directory.to_string_lossy(), "identity");
+            let row = &status.g("slots").ok().unwrap().arr()[0];
+            set(row, "streamKey", key.into());
+            set(row, "plan", obj! {"identityKey" => "org"});
+        });
+        let result = route();
+        assert_eq!(is(&result, &["provider"]), r#"{"is":"claude"}"#);
+        assert_eq!(is(&result, &["availablePercent"]), r#"{"is":62}"#);
+        let expected = obj! {"provider" => "claude", "slot" => "1", "identity" => "identity"};
+        let verified = || auto_route(&directory, noon(), &obj! {"expected" => &expected});
+        assert!(verified().is_err());
+        set(&expected, "account", "org".into());
+        assert!(verified().is_ok());
+        set(&expected, "identity", "replaced".into());
+        assert!(verified().is_err());
+        let empty = auto_route(&directory, noon(), &obj! {"exclude" => "claude"}).ok().unwrap();
+        assert_eq!(is(&empty, &["provider"]), r#"{"is":null}"#);
+    }
+
+    #[test]
+    fn auto_keeps_reserves_last_then_prefers_normal_quota_and_breaks_ties_by_id() {
+        let pick = |reserve, critical, percent| {
+            let candidate = |name: &str, reserve, critical, percent| Candidate {
+                provider: name.to_string(), family: name.to_string(), slot: "1".into(), reserve, critical, percent,
+            };
+            let result = best_route(vec![candidate("codex", reserve, critical, percent), candidate("claude", false, true, 4.0)]);
+            (result.g("provider").ok().unwrap().s().ok().unwrap(), result.g("reason").ok().unwrap().s().ok().unwrap())
+        };
+        assert_eq!(pick(false, false, 77.0), ("codex".into(), "healthy_over_critical".into()));
+        assert_eq!(pick(true, false, 99.0), ("claude".into(), "work_over_reserve".into()));
+        assert_eq!(pick(false, true, 5.0), ("codex".into(), "more_available".into()));
+        assert_eq!(pick(false, true, 4.0), ("claude".into(), "provider_tiebreak".into()));
     }
     fn is(value: &V, path: &[&str]) -> String {
         json::compact(&obj! {"is" => value.path(path).ok().unwrap()}, 24).ok().unwrap()
