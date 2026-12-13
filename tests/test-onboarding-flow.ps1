@@ -298,6 +298,11 @@ try{
         Write-Hotpl8Text $path ($snapshot|ConvertTo-Json -Depth 6)
         $said=(Show-Hotpl8Renewal $d) -join ' '
         Assert ($said -like '*Check /usage*If Claude Code asks*/login*' -and $said -notlike '*process_timeout*') $said
+        $soon=[datetimeoffset]::UtcNow.AddDays(2)
+        $row.signInEndsAt=$soon.ToString('o')
+        Write-Hotpl8Text $path ($snapshot|ConvertTo-Json -Depth 6)
+        $said=(Show-Hotpl8Renewal $d) -join ' '
+        Assert ($said.Contains((Format-Hotpl8SignInDate $soon)) -and $said -like '*last recorded*Everyday*could not confirm*Check /usage*' -and $said -notlike '*Claude Code reports*') $said
     }
     Check 'renew leaves the account in use to /login and reports where each renewal ended' {
         $d=Join-Path $lab 'renewal';[void][IO.Directory]::CreateDirectory($d)

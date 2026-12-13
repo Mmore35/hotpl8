@@ -47,7 +47,7 @@ HotPl8 names each account before opening Claude's sign-in page. Choose that acco
 
 Run the command separately on each computer. If your terminal redirects input, add `-Interactive` when you're there to complete the browser sign-in. HotPl8 shows the new end date when available.
 
-For the active account, `renew` checks `claude auth status --json` and uses the reported end date only when the account and organization match. This can show a date even when macOS Keychain hides it from the collector. The check leaves the saved usage reading and switching rules alone.
+For the active account, `renew` checks `claude auth status --json` and uses the reported end date only when the account and organization match. This can show a date even when macOS Keychain hides it from the collector. If Claude Code can't confirm the date, a renewal warning labels any saved date as unconfirmed. The check leaves the saved usage reading and switching rules alone.
 
 If Claude Swap asks for sign-in while Claude Code still works, check `/usage` in Claude Code. A working report can mean the saved copy is out of date. If Claude Code asks you to sign in or your sign-in is due, run `/login` there. HotPl8 skips the browser for this account because the next switch would overwrite a separate renewal with Claude Code's live sign-in.
 

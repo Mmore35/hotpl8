@@ -179,6 +179,7 @@ function Show-Hotpl8Renewal([string]$Directory,[switch]$All,[string]$Slot) {
         $ends=Format-Hotpl8SignInDate $target.endsAt
         if($target.active){
             if($activeEnd){'Claude Code reports that the sign-in for '+$name+' ends '+$ends+'.'}
+            elseif($ends){'HotPl8 last recorded '+$ends+' as the sign-in end date for '+$name+'. Claude Code could not confirm that date.'}
             if($target.needsSignIn -and (-not $activeEnd -or $activeEnd -gt $now.AddDays(7))){
                 'Claude Swap reports that '+$name+' needs sign-in. Its saved copy can be out of date. Check /usage in Claude Code before signing in again.'
                 if(-not $Slot -and -not $All){
