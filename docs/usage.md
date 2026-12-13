@@ -9,6 +9,7 @@ The `hotpl8` commands and what each does, from the cached dashboard to account e
 | `status -AsJson` | Local structured snapshot; may contain private labels. |
 | `auto ["prompt"]` | Start a new Claude Code or Codex session in this directory using the selected provider's defaults. |
 | `auto -DryRun [-AsJson] [-ExcludeProvider ID]` | Read a cached recommendation without launching either CLI. |
+| `resets [-AsJson]` | Show [banked resets](#banked-resets) by account, including known expiration dates. Reads the cache. |
 | `refresh` | Collect quotas without switching, warming, or recovery prompts. Fail if collection is incomplete. |
 | `tick` | Collect and apply actions explicitly allowed by policy; monitoring mode still prevents actions. |
 | `doctor -AsJson` | Redacted offline diagnostics. Missing/invalid policy returns nonzero. |
@@ -29,6 +30,44 @@ the configured `codex.defaultMeter`; no model registration is needed. Native
 model availability remains an account/provider decision.
 
 Q, Escape, and Ctrl+C exit the dashboard. Space **freezes the view**, not the collector or automation. Arrow/Page/Home/End keys scroll. Set `NO_COLOR=1` for uncolored output. Piped dashboard output prints once and exits.
+
+## Banked resets
+
+The **Resets** count beside an account tells you how many one-time resets you can save for later. The countdown alongside each usage bar still shows its scheduled refill. A missing balance means unknown. Neither a low percentage nor a switch can spend a reset, and the balance never changes account ranking.
+
+### Codex
+
+**Experimental.** Balance detection and redemption have been tested with a simulated provider. Live behavior may vary by CLI version and subscription.
+
+Run `hotpl8 refresh` to collect current usage, then `hotpl8 resets` to see all accounts or `hotpl8 resets -Slot work` to inspect one Codex slot. The count comes from Codex. The provider can return fewer individual offers than the count, or just a count. Check `/usage` in Codex or [Usage settings](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex) for any offers without a reference.
+
+To spend **one** banked reset, substitute the slot and reference you just checked. This is a manual action, including in monitor mode.
+
+```powershell
+hotpl8 resets -Slot work -Redeem REFERENCE -Yes
+hotpl8 refresh
+```
+
+HotPl8 checks the signed-in account and the selected offer again before sending one request to Codex. It never buys a reset. Codex determines eligibility and the windows covered. Check the updated reset times after redemption. The dashboard keeps its previous observation until collection runs.
+
+For scripts, add `-AsJson`. Check `outcome` for `reset`, `alreadyRedeemed`, `nothingToReset` or `noCredit`. Only `reset` indicates a newly spent reset. If a request fails with an unknown outcome, check Codex Usage and refresh before taking further action. Never choose a different reference as a retry.
+
+### Claude and Fable
+
+Run `hotpl8 resets -Provider claude -OpenUsage` to open [Claude Usage](https://claude.ai/settings/usage). Check the account in your browser. The browser may be signed in to a different subscription. Claude requires confirmation in its own interface. [Anthropic explains which limits each offer restores](https://support.claude.com/en/articles/17007452-what-is-a-limit-reset).
+
+Record what you see, using the slot number from the dashboard. For example, to record two Fable resets with the same expiration, then update the count after using one, run the corresponding command below.
+
+```powershell
+hotpl8 resets -Provider claude -Slot 1 -Kind fable -SetCount 2 -ExpiresAt 2027-03-01T18:00:00Z
+hotpl8 resets -Provider claude -Slot 1 -Kind fable -SetCount 1 -ExpiresAt 2027-03-01T18:00:00Z
+```
+
+Each command replaces the local count and optional expiry for one kind (`fable`, `5h`, `weekly` or `full`). Use `-SetCount 0` to clear a count. Use a timestamp with a time zone. Omit `-ExpiresAt` if the expiration is unknown. Each kind supports one shared expiry, after which its count falls to zero. These notes follow the subscription and stay labeled **manual**. Update them whenever the balance changes on Claude.
+
+An optional external browser check can supply all four counts together. HotPl8 labels those notes **browser**. The time of the balance check is `credits[].recordedAt` in `hotpl8 resets -AsJson`. A fresh quota reading alone does not update the saved balance. HotPl8 does not launch a browser or schedule these checks by default.
+
+## Automation and diagnostics
 
 To suspend all automatic actions, set policy mode to monitor. The legacy hold.json lease suppresses switching only, expires automatically, and does not stop warming or probing. Never interpret a hold as a general automation pause.
 

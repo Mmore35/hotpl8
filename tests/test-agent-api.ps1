@@ -50,6 +50,15 @@ try{
         Assert ((Request status).error.code -eq 'policy_invalid')
     }
     SaveFixture
+    Check 'readiness projects reset counts without offer text or redemption references' {
+        $bank=Clone @{source='codex';availableCount=2;credits=@(@{reference='PRIVATE-REFERENCE';title='PRIVATE-TITLE'})}
+        $snapshot.providers.codex.slots[0]|Add-Member NoteProperty bankedResets $bank
+        WriteFixture
+        $r=Request readiness @{provider='codex'}
+        Assert ($r.ok -and $r.data.accounts[0].bankedResets.availableCount -eq 2 -and $r.data.eligible)
+        Assert (($r|ConvertTo-Json -Depth 12) -notmatch 'PRIVATE-')
+        SaveFixture
+    }
     Check 'readiness reuses the configured account quota basis regardless of model' {
         $main=Request readiness @{provider='codex';model='model-main'}
         Assert $main.ok ($main|ConvertTo-Json -Depth 5)

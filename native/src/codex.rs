@@ -111,6 +111,9 @@ pub fn format_codex_status(codex: &V, policy: &V, now: Dto) -> R<Vec<String>> {
     for slot in codex.g("slots")?.arr() {
         let reason = reasons.get(&slot.g("id")?.s()?)?;
         lines.push(cat!("  ", slot.g("label")?, " [", slot.g("id")?, "] ", reason, " | quota observed ", slot.g("observedAt")?));
+        if let Some(text) = crate::resets::badge(&slot, now) {
+            lines.push(format!("    {text}"));
+        }
         for (name, bucket) in slot.g("buckets")?.props()? {
             let mut parts = Vec::new();
             for (window, w) in bucket.g("windows")?.props()? {

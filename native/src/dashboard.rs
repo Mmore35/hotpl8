@@ -804,7 +804,13 @@ impl Pass<'_> {
             if detected {
                 badge = cat!(badge, " · ", plan.g("label")?);
             }
-            out.push(Self::account(&name, &id.s()?, &badge, Tone::Peach, slot.g("active")?.t()? && !disabled)?);
+            let mut header = Self::account(&name, &id.s()?, &badge, Tone::Peach, slot.g("active")?.t()? && !disabled)?;
+            if !disabled {
+                if let Some(text) = crate::resets::badge(slot, now) {
+                    header.spans.push(Span::new(format!("  ·  {text}"), Tone::Peach));
+                }
+            }
+            out.push(header);
             if disabled {
                 continue;
             }
@@ -889,7 +895,13 @@ impl Pass<'_> {
             if disabled {
                 badge = "DISABLED".to_string();
             }
-            out.push(Self::account(&name, &id.s()?, &badge, Tone::Cyan, badge == "NEXT LAUNCH")?);
+            let mut header = Self::account(&name, &id.s()?, &badge, Tone::Cyan, badge == "NEXT LAUNCH")?;
+            if !disabled {
+                if let Some(text) = crate::resets::badge(&item, now) {
+                    header.spans.push(Span::new(format!("  ·  {text}"), Tone::Cyan));
+                }
+            }
+            out.push(header);
             if disabled {
                 continue;
             }
@@ -1672,6 +1684,17 @@ pub mod tests {
     /// Whether two rules follow each other anywhere in the frame.
     fn doubled_rule(frame: &Frame) -> bool {
         rows(frame).windows(2).any(|pair| pair[0] == "├┤" && pair[1] == "├┤")
+    }
+
+    #[test]
+    fn banked_resets_share_the_account_header_in_both_layouts() {
+        let status = with(FLEET, r#""id":"main""#, r#""id":"main","bankedResets":{"source":"codex","availableCount":2,"credits":[]}"#);
+        let status = of_account(&status, 1, r#""used5h":25"#, r#""used5h":25,"bankedResets":{"source":"manual","availableCount":1,"credits":[{"kind":"fable","availableCount":1}]}"#);
+        for height in [24, 60] {
+            let text = page(&fleet_drawn(&status, FLEET_POLICY, &terminal(94, height)));
+            assert!(text.contains("Resets: 1 fable (manual)"), "{text}");
+            assert!(text.contains("Resets: 2"), "{text}");
+        }
     }
 
     #[test]
