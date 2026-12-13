@@ -14,10 +14,12 @@ function Request-Hotpl8Warming([string]$Directory,[scriptblock]$Ask={param($ques
     'Warming is on. To turn it off, set warm to false in policy.json.'
 }
 # Thin terminal client of the same durable operation used by local agents.
-function Show-Hotpl8Onboarding([string]$Directory,[string]$Provider,[switch]$NewAccount,[switch]$AllowInstall) {
-    $r=Invoke-Hotpl8Onboarding $Directory begin '' $Provider '' -NewAccount:$NewAccount -AllowInstall:$AllowInstall
+# -Renew signs in again to one account and hands back where it ended through -Outcome.
+function Show-Hotpl8Onboarding([string]$Directory,[string]$Provider,[switch]$NewAccount,[switch]$AllowInstall,[switch]$Renew,[ref]$Outcome,[string]$RenewSlot) {
+    # Each renewal is its own operation, so one left unfinished is never resumed for another account.
+    $r=Invoke-Hotpl8Onboarding $Directory begin $(if($Renew){[guid]::NewGuid().ToString('N')}else{''}) $Provider $(if($Renew){'claude-'+$RenewSlot}else{''}) -NewAccount:$NewAccount -AllowInstall:$AllowInstall -Renew:$Renew
     $last='';$opened='';$retries=0
-    'Connect an account to HotPl8. Your existing sign-ins stay in place.'
+    if(-not $Renew){'Connect an account to HotPl8. Your existing sign-ins stay in place.'}
     try{
         while($true){
             if($r.message -ne $last){$r.message;$last=$r.message}
@@ -49,15 +51,26 @@ function Show-Hotpl8Onboarding([string]$Directory,[string]$Provider,[switch]$New
                 'awaiting_sign_in'{
                     if($r.handoff.url -and $opened -ne $r.handoff.url){
                         $opened=$r.handoff.url
+                        # localUrl returns to Claude's own listener on this machine and finishes by
+                        # itself; url is the paste-code link, for another browser or device.
+                        $link=if($r.handoff.localUrl){$r.handoff.localUrl}else{$opened}
                         # Opened from this foreground terminal so the page comes to the front.
-                        'Sign in here: '+$opened
+                        if($r.handoff.localUrl){'Opening Claude sign-in in your browser. HotPl8 finishes by itself once you are signed in.'}else{'Sign in here: '+$opened}
                         if($r.handoff.code){'Provider code: '+$r.handoff.code}
-                        try{if($env:OS -eq 'Windows_NT'){Start-Process $opened|Out-Null}else{& /usr/bin/open $opened}}catch{'Open the link above in your browser.'}
-                        if($r.handoff.kind -eq 'paste_code' -and 'submit_code' -in $r.nextActions -and -not [Console]::IsInputRedirected){'After signing in, copy the code the page shows, paste it here, and press Enter.'}
+                        try{
+                            if($env:OS -eq 'Windows_NT'){Start-Process $link -ErrorAction Stop|Out-Null}
+                            else{& /usr/bin/open $link;if($LASTEXITCODE -ne 0){throw 'Browser did not open.'}}
+                        }catch{if($r.handoff.localUrl){'Open this link in your browser: '+$link}else{'Open the link above in your browser.'}}
+                        if($r.handoff.localUrl){'Using another browser or device? Open this and paste the code: '+$opened}
+                        elseif($r.handoff.kind -eq 'paste_code' -and 'submit_code' -in $r.nextActions -and -not [Console]::IsInputRedirected){'After signing in, copy the code the page shows, paste it here, and press Enter.'}
                     }
                     if('submit_code' -in $r.nextActions -and -not [Console]::IsInputRedirected){
-                        # Nothing finishes without the code, so a plain visible line read is safe
-                        # and keeps the terminal's own paste. Enter alone rechecks progress.
+                        if($r.handoff.localUrl){
+                            # The sign-in finishes by itself, so a code is read only once typing starts.
+                            $typing=$false;try{$typing=[Console]::KeyAvailable}catch{}
+                            if(-not $typing){Start-Sleep -Milliseconds 500;$r=Invoke-Hotpl8Onboarding $Directory status $r.operationId;continue}
+                        }
+                        # Keep the terminal's own paste. Enter alone rechecks progress.
                         $entered=(Read-Host 'Code') -replace '\x1b?\[20[01]~',''
                         if($entered.Trim()){
                             try{$r=Invoke-Hotpl8Onboarding $Directory submit_code $r.operationId -Code $entered}catch{$_.Exception.Message}
@@ -73,11 +86,14 @@ function Show-Hotpl8Onboarding([string]$Directory,[string]$Provider,[switch]$New
                     $r=Invoke-Hotpl8Onboarding $Directory sign_in $r.operationId;continue
                 }
                 'ready'{
+                    if($Renew){return}
                     if(-not $NewAccount -and -not [Console]::IsInputRedirected){try{Request-Hotpl8Warming $Directory}catch{$_.Exception.Message}}
                     'Setup complete. Opening your account view.'
                     Exit-Hotpl8NativeDashboard ([IO.Path]::GetDirectoryName($PSScriptRoot)) 'watch' $Directory '' $false $false
                 }
                 'pending'{
+                    # Signed in already; usage arrives with the next collection.
+                    if($Renew -and $r.account){return}
                     if($retries -lt 2){
                         $retries++;'Retrying automatically. You can close setup and return later.'
                         Start-Sleep -Seconds 5
@@ -94,7 +110,76 @@ function Show-Hotpl8Onboarding([string]$Directory,[string]$Provider,[switch]$New
             $r=Invoke-Hotpl8Onboarding $Directory status $r.operationId
         }
     }finally{
+        if($null -ne $Outcome){$Outcome.Value=$r}
         # Exiting the UI does not abandon a completed sign-in or kill another client's work.
-        if($r.phase -notin @('ready','canceled')){'Your progress is saved. Run hotpl8 '+$(if($NewAccount){'add'}else{'setup'})+' to continue.'}
+        # A renewal's caller knows which account it was for, so it says how to try again.
+        if(-not $Renew -and $r.phase -notin @('ready','canceled')){'Your progress is saved. Run hotpl8 '+$(if($NewAccount){'add'}else{'setup'})+' to continue.'}
+    }
+}
+
+# Claude sign-ins end about a month after they are made. HotPl8 warns 7 days ahead
+# (SIGN_IN_WARN_SECONDS in native/src/cswap.rs), and renew offers the same accounts.
+function ConvertTo-Hotpl8SignInDate($Value) {
+    if(-not $Value){return $null}
+    if($Value -is [datetime]){return [datetimeoffset]$Value}
+    $date=[datetimeoffset]::MinValue
+    if([datetimeoffset]::TryParse([string]$Value,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::AssumeUniversal,[ref]$date)){return $date}
+    return $null
+}
+function Get-Hotpl8RenewalTargets($Snapshot,[switch]$All,[string]$Slot,[datetimeoffset]$Now=[datetimeoffset]::UtcNow) {
+    foreach($row in @($Snapshot.slots|Where-Object {$_ -and $_.registered -ne $false})){
+        $ends=ConvertTo-Hotpl8SignInDate $row.signInEndsAt
+        $needs=[string]$row.status -in @('relogin_required','no_credentials','authentication_required')
+        $due=$needs -or ($ends -and $ends -le $Now.AddDays(7))
+        if($(if($Slot){[string]$row.slot -eq $Slot}else{$All -or $due})){
+            [pscustomobject]@{slot=[string]$row.slot;label=[string]$row.label;active=[bool]$row.active;endsAt=$ends;due=[bool]$due}
+        }
+    }
+}
+function Format-Hotpl8SignInDate($Date) {
+    if(-not $Date){return ''}
+    return $Date.ToLocalTime().ToString('MMM d, yyyy',[Globalization.CultureInfo]::InvariantCulture)
+}
+function Show-Hotpl8Renewal([string]$Directory,[switch]$All,[string]$Slot) {
+    $snapshot=Read-Hotpl8Json (Join-Path $Directory 'status.json')
+    if(-not $snapshot){'HotPl8 has not read your accounts yet. Run hotpl8 refresh, then hotpl8 renew.';return}
+    $targets=@(Get-Hotpl8RenewalTargets $snapshot -All:$All -Slot $Slot)
+    if(-not $targets.Count){
+        if($Slot){'HotPl8 has no Claude account '+(ConvertTo-Hotpl8SafeText $Slot)+'.'}
+        elseif(-not @($snapshot.slots|Where-Object {$_ -and $_.registered -ne $false}).Count){'No Claude accounts are connected. Run hotpl8 add -Provider claude.'}
+        elseif(@($snapshot.slots|Where-Object {$_.active -and $_.registered -ne $false -and -not $_.signInEndsAt}).Count){'No known Claude sign-in is due. The active account has no visible end date. To renew it, run /login in Claude Code.'}
+        else{'No Claude sign-in is due within 7 days. To sign in again anyway, run hotpl8 renew -All.'}
+        return
+    }
+    foreach($target in $targets){
+        # A label is optional (hotpl8 add -Label), so an account without one is named by its
+        # slot, as the dashboard names it.
+        $labeled=[bool]$target.label
+        $name=if($labeled){ConvertTo-Hotpl8SafeText $target.label}else{'Slot '+(ConvertTo-Hotpl8SafeText $target.slot)}
+        $ends=Format-Hotpl8SignInDate $target.endsAt
+        if($target.active){
+            # HotPl8 renews the stored copy of an account. Claude Code is reading the live
+            # sign-in of this one, and HotPl8's next switch saves that live sign-in over the
+            # stored copy, so a renewal here would be lost.
+            $name+' is the account Claude Code is using now, so renew it there: in Claude Code, run /login and sign in '+$(if($labeled){'as '+$name}else{'to that account'})+'.'
+            continue
+        }
+        ''
+        'Sign in again to '+$name+$(if($ends){' (its sign-in ends '+$ends+')'})+'. Use that account in the browser.'
+        $outcome=$null
+        Show-Hotpl8Onboarding $Directory claude -Renew -RenewSlot $target.slot -Outcome ([ref]$outcome)
+        $account=if($outcome){$outcome.account}
+        $retry='hotpl8 renew -Slot '+(ConvertTo-Hotpl8SafeText $target.slot)
+        if(-not $account){
+            'Not signed in again yet. Run '+$retry+' to try again.'
+            if($outcome.phase -eq 'failed'){continue}
+            return
+        }
+        if([string]$account.slot -ne $target.slot){
+            'The browser signed in as a different account, so '+$name+' was not renewed. Run '+$retry+' and use that account in the browser.'
+            continue
+        }
+        $newEnd=Format-Hotpl8SignInDate (ConvertTo-Hotpl8SignInDate $account.signInEndsAt)
+        $name+' is signed in again.'+$(if($newEnd){' Its sign-in now ends '+$newEnd+'.'})
     }
 }

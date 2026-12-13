@@ -48,6 +48,9 @@ At every step of the timeline each side draws these surfaces, its 14 health capt
 | `watch-60x40-plain-frozen-offset3` | frozen and scrolled three lines |
 | `status`, `status-json`, `explain`, `tray` | the other surfaces the reader owns |
 
+The fixture's policy has notifications off, so `tray` lists no `alerts`. A check on a tray
+alert needs the patch `{ "file": "policy", "path": "notificationsEnabled", "value": true }`.
+
 A surface that does not answer, answers nothing, or ends with a status other than 0 is a
 problem, and any problem is a FAIL. So a PR that breaks a surface it did not mean to touch
 fails even when its own checks are met. Each reader has 30 s per capture.
