@@ -1327,9 +1327,9 @@ pub mod tests {
         let expected = vec![
             "╭╮".to_owned(),
             across(100, "  hotpl8  ·  nyan   ○ auto-switch off", "read 42s ago"),
-            r#"  ~~~~~~[::::] /\_/\"#.to_owned(),
-            "  ~~~~~~[::::]( o.o )  hotpl8 / nyan".to_owned(),
-            r#"         "  "  " ""#.to_owned(),
+            "  *    ~\\_..__ /\\_/\\".to_owned(),
+            "  =====(  ||  (=^.^=)  hotpl8 / nyan".to_owned(),
+            "     +  (_/--o(_/  *".to_owned(),
             "├┤".to_owned(),
             "  CLAUDE".to_owned(),
             "  [█████████████████████████████████████▍▒▒]  ~94% now  +6% in 1h 23m   7d 77%".to_owned(),

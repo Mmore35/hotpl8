@@ -127,7 +127,7 @@ try {
     # These commands do not need an existing policy or a provider observation.
     if ($Command -eq 'version') { Exit-Hotpl8Native $PSScriptRoot 'version' '' '' $AsJson }
     if ($Command -eq 'help') {
-        'nyan: dashboard with animated Nyan Cat; -ReducedMotion / -NoColor supported.'
+        'nyan: dashboard with Laffy and a rainbow trail; -ReducedMotion / -NoColor supported.'
         'accounts -Operation capacity -Provider claude -Slot 1 -CapacityProfile claude-pro -WeeklyCapacity 1 -FiveHourCapacity 0.1 (supply calibrated values). '
         'hotpl8 [watch|setup|add|status|refresh|tick|doctor|version|init|enroll|codex]'
         'setup: connect your first account; add: connect another account. Native sign-in only when needed.'

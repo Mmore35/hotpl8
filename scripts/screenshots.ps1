@@ -159,7 +159,7 @@ Write-DashboardImage 'session-capacity.png' $session.status $session.policy 94 4
 Write-DashboardImage 'nyan-compact.png' $healthy.status $healthy.policy 48 24 -Nyan
 
 # The colours Apple Terminal is sent, with a deterministic live frame.
-Write-DashboardImage 'nyan-apple-terminal.png' $healthy.status $healthy.policy 113 33 -Nyan -TerminalAnsi
+Write-DashboardImage 'nyan-apple-terminal.png' $healthy.status $healthy.policy 79 28 -Nyan -TerminalAnsi
 Write-DashboardImage 'nyan-apple-terminal-large.png' $healthy.status $healthy.policy 109 40 -Nyan -TerminalAnsi
 } finally {
     if ([IO.Directory]::Exists($staging)) { [IO.Directory]::Delete($staging, $true) }

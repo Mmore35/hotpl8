@@ -41,7 +41,7 @@ The title bar states whether HotPl8 will switch accounts on its own (`auto-switc
 
 ## Capacity and mascot commands
 
-`hotpl8 nyan` runs the same passive dashboard with the bundled terminal Nyan Cat animation. `-ReducedMotion` and `-NoColor` also work with the standard dashboard. `hotpl8 accounts -Operation capacity` configures a subscription profile and relative window capacities; see [capacity and critical mode](capacity.md).
+`hotpl8 nyan` runs the same passive dashboard with Laffy flying across the top on a rainbow trail. `-ReducedMotion` and `-NoColor` also work with the standard dashboard. `hotpl8 accounts -Operation capacity` configures a subscription profile and relative window capacities; see [capacity and critical mode](capacity.md).
 
 ## Agents and MCP
 
