@@ -47,6 +47,30 @@ try{
             Assert $refused $other
         }
     }
+    Check 'Fable preview changes only the hypothetical choice and expires with the reading' {
+        $fixture=Get-Hotpl8ScreenshotFixture -Operations -FixedClock -TwoAccounts
+        foreach($item in $fixture.status.slots){
+            $item | Add-Member -NotePropertyName registered -NotePropertyValue $true
+            $item | Add-Member -NotePropertyName streamKey -NotePropertyValue ('fixture-'+$item.slot)
+        }
+        $fixture.status.slots[0].scoped[0].pct=100
+        $fixture.status.slots[1].scoped[0].pct=24
+        $state=New-State 'scoped' $fixture
+        $before=Get-FileHash -LiteralPath (Join-Path $state 'status.json')
+        foreach($command in @('explain','status')){
+            $query=@($command,'--root',$root,'--state',$state,'--now',$fixture.now.ToString('o'),'-AsJson')
+            $read=Invoke-Hotpl8NativeProcess $reader $query
+            Assert ($read.exitCode -eq 0) $read.errors
+            $answer=$read.output|ConvertFrom-Json
+            $preview=$answer.scopePreviews.claude.Fable
+            Assert ($preview.slot -eq '2' -and $preview.remainingPercent -eq 76 -and $preview.actionPermitted -eq $false) $read.output
+            if($command -eq 'status'){Assert ($answer.active -eq 1)}
+            $query[6]=$fixture.now.AddMinutes(20).ToString('o')
+            $late=(Invoke-Hotpl8NativeProcess $reader $query).output|ConvertFrom-Json
+            Assert ($late.scopePreviews.claude.Fable.reason -eq 'stale' -and $null -eq $late.scopePreviews.claude.Fable.slot)
+        }
+        Assert ((Get-FileHash -LiteralPath (Join-Path $state 'status.json')).Hash -eq $before.Hash)
+    }
     Check 'the frame a terminal is sent is the frame that is printed, in colours the decoder reads' {
         $fixture=Get-Hotpl8ScreenshotFixture -Operations -FixedClock
         $state=New-State 'fixed' $fixture
@@ -61,6 +85,8 @@ try{
                     # The Ultra account's first row is its week: it has no five-hour row.
                     $ultra=0..($printed.Count-1)|Where-Object{$printed[$_].Contains('Ultra')}|Select-Object -First 1
                     Assert ($printed[$ultra+1] -match '\b7d\b') $said
+                    Assert ($said -match '7d.*46%  Fable 77%' -and $said -match '7d.*83%  Fable 0%') $said
+                    Assert ($said.Contains([char]0x2581) -and $said -notmatch 'Fable .*% used') $said
                 }
                 $sent=Get-Frame $state $fixture $view @('--colours',$colours,'--ansi')
                 $name=$view+' in '+$colours

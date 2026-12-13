@@ -15,6 +15,7 @@ use crate::paint::{self, bar, budget_tone, cells, clean, padded, pulsed, right, 
 use crate::policy::actions;
 use crate::ps::*;
 use crate::registry::{configured_providers, provider_accounts, provider_definition, provider_view, Account};
+use crate::scoped::{self, Allowance, FABLE};
 use crate::time::Dto;
 use crate::tray::{codex_account_state, read_retrying};
 use crate::{cat, hash, obj};
@@ -240,6 +241,9 @@ fn whole_text(value: &V) -> R<String> {
 /// One window of an account: how much is left, and when it comes back.
 #[derive(Clone)]
 struct Quota {
+    allowance: Allowance,
+    underline: bool,
+    scope_glide: Option<Glide>,
     label: String,
     size: usize,
     left: Option<f64>,
@@ -260,11 +264,21 @@ impl Quota {
             Some(left) => {
                 let shown = if self.motion { tween(left, self.glide, seconds) } else { left };
                 let reveal = if self.motion { paint::reveal(seconds) } else { 1.0 };
-                spans.extend(bar(shown, 0.0, 0.0, self.size, pulsed(self.health, pulse), reveal, -1.0));
+                let track = bar(shown, 0.0, 0.0, self.size, pulsed(self.health, pulse), reveal, -1.0);
+                if let Some(balance) = self.allowance.left().filter(|_| self.underline) {
+                    let value = tween(balance, self.scope_glide, seconds);
+                    let length = (self.size as f64 * value * reveal / 100.0).round() as usize;
+                    spans.extend(paint::underline(track, length));
+                } else {
+                    spans.extend(track);
+                }
             }
             None => spans.push(Span::new("·".repeat(self.size), Tone::Border)),
         }
         spans.push(Span::new(format!("  {}", self.percent), self.health));
+        if self.allowance != Allowance::Absent {
+            spans.push(Span::new(format!("  {FABLE} {}", self.allowance.label()), Tone::Lavender));
+        }
         spans.push(Span::new(format!("   {}", self.reset), Tone::Muted));
         spans
     }
@@ -610,6 +624,7 @@ fn providers(status: &V, policy: &V) -> R<Vec<Provider>> {
 
 /// One reading of a window, as the snapshot holds it.
 struct Reading<'a> {
+    allowance: Allowance,
     label: &'a str,
     used: &'a V,
     reset: &'a V,
@@ -622,6 +637,7 @@ struct Reading<'a> {
 
 /// One layout of the frame's rows. Only a layout records where a bar is going.
 struct Pass<'a> {
+    plain: bool,
     status: &'a V,
     policy: &'a V,
     accounts: &'a [Account],
@@ -660,18 +676,34 @@ impl Pass<'_> {
             Some(left) if self.motion && !reading.key.is_empty() && self.seconds > 0.0 => self.tweens.anchor(&format!("quota|{}", reading.key), left, self.seconds),
             _ => None,
         };
+        let underline = !self.plain && self.width >= 60 && fresh.is_some();
+        let scope_glide = if self.motion && reading.label == "7d" {
+            let key = format!("scope|{}|{FABLE}", reading.key);
+            if let Some(balance) = reading.allowance.left().filter(|_| underline) {
+                self.tweens.anchor(&key, balance, self.seconds)
+            } else {
+                self.tweens.forget(&key);
+                None
+            }
+        } else {
+            None
+        };
+        let narrow = reading.allowance != Allowance::Absent && self.width < 60;
         let quota = Quota {
+            allowance: reading.allowance,
+            underline,
+            scope_glide,
             label: reading.label.to_string(),
-            size: if self.width >= 80 { 20 } else { 12 },
+            size: if self.width >= 80 { 20 } else if narrow { 8 } else { 12 },
             left,
             low: fresh.is_some_and(|left| left < 10.0),
             health: fresh.map_or(Tone::Muted, budget_tone),
             percent: left.map_or_else(|| "   ?".to_string(), |left| format!("{}%", right(&crate::num::double_whole(left), 3))),
-            reset,
+            reset: if narrow { reset.strip_prefix("reset ").unwrap_or(&reset).to_string() } else { reset },
             motion: self.motion,
             glide,
         };
-        let live = if self.motion && left.is_some() { Some(Live { until: settled(glide), looped: quota.low, rate: 150, border: None, paint: Paint::Quota(quota.clone()) }) } else { None };
+        let live = if self.motion && left.is_some() { Some(Live { until: settled(glide).max(settled(scope_glide)), looped: quota.low, rate: 150, border: None, paint: Paint::Quota(quota.clone()) }) } else { None };
         Ok(Line { spans: quota.spans(self.seconds), live })
     }
 
@@ -814,13 +846,18 @@ impl Pass<'_> {
             if disabled {
                 continue;
             }
+            let mut fable = scoped::allowance(slot, policy, FABLE, now)?;
+            if is_stale && fable != Allowance::Absent {
+                fable = Allowance::Unknown;
+            }
             for (label, used, reset) in [("5h", "used5h", "reset5h"), ("7d", "used7d", "reset7d")] {
-                let key = cat!(provider.id, "|", id, "|", label);
+                let key = cat!(provider.id, "|", id, "|", slot.g("streamKey")?, "|", label);
                 // No five-hour limit, so no row for one: the plan beside the name says why.
                 if label == "5h" && slot.g("limit5h")?.eq_s("none")? {
                     continue;
                 }
-                out.push(self.quota(Reading { label, used: &slot.g(used)?, reset: &slot.g(reset)?, observed: &observed, unix: false, unconfirmed: false, stale: is_stale, key })?);
+                let allowance = if label == "7d" { fable } else { Allowance::Absent };
+                out.push(self.quota(Reading { label, allowance, used: &slot.g(used)?, reset: &slot.g(reset)?, observed: &observed, unix: false, unconfirmed: false, stale: is_stale, key })?);
             }
             if compact {
                 continue;
@@ -856,8 +893,13 @@ impl Pass<'_> {
             if plan.t()? && !detected {
                 notes.push("plan unverified".to_string());
             }
+            if let Allowance::Known { reset, .. } = fable {
+                if catch(|| Dto::of(&slot.g("reset7d")?))?.is_none_or(|week| week.unix_seconds() != reset.unix_seconds()) {
+                    notes.push(format!("{FABLE} {}", reset_text(&reset.o().into(), now, false, self.width >= 96, false)?));
+                }
+            }
             for scope in slot.g("scoped")?.arr() {
-                if scope.t()? {
+                if scope.is_obj() && !scoped::named(&scope, FABLE)? {
                     notes.push(cat!(lead(&scope.g("name")?)?, " ", scope.g("pct")?, "% used"));
                 }
             }
@@ -947,6 +989,7 @@ impl Pass<'_> {
                     };
                     let key = cat!(provider.id, "|", id, "|", &**bucket_name, "|", &**minutes);
                     out.push(self.quota(Reading {
+                        allowance: Allowance::Absent,
                         label: &label,
                         used: &window.g("usedPercent")?,
                         reset: &window.g("resetsAt")?,
@@ -1189,7 +1232,7 @@ pub fn frame(status: &V, policy: &V, now: Dto, view: &View, tweens: &mut Tweens)
     let providers = providers(status, policy)?;
     // Nothing to switch between until an account exists, so first run stays quiet.
     let automation = if status.t()? || !accounts.is_empty() { Some(automation(status, policy, now)?) } else { None };
-    let mut pass = Pass { status, policy, accounts: &accounts, providers: &providers, now, width, seconds: view.seconds, motion, tweens };
+    let mut pass = Pass { plain: view.plain, status, policy, accounts: &accounts, providers: &providers, now, width, seconds: view.seconds, motion, tweens };
     let mut rows = pass.rows(height < 32, false)?;
     let summary = pass.overview(inside)?;
     let mut cat: Vec<Line> = Vec::new();
@@ -1305,6 +1348,43 @@ pub mod tests {
 
     fn drawn(view: &View) -> Frame {
         drawn_under(POLICY, view)
+    }
+
+    #[test]
+    fn fable_is_an_independent_line_with_static_digits_and_no_extra_quota_row() {
+        let now = noon();
+        let policy = parse(POLICY, "").ok().unwrap();
+        let status = parse(STATUS, "").ok().unwrap();
+        let first = status.g("slots").ok().unwrap().arr()[0].clone();
+        let scoped = obj! {"name" => FABLE, "pct" => 2, "resetsAt" => "2026-09-13T12:00:00Z"};
+        first.add_member("scoped", vec![scoped.clone()].into(), false).ok().unwrap();
+        first.add_member("streamKey", "first".into(), false).ok().unwrap();
+        let mut tweens = Tweens::default();
+        let mut draw = |v: View| frame(&status, &policy, now, &v, &mut tweens).ok().unwrap();
+        for width in [48, 60, 80, 110] {
+            let plain = rows(&draw(view(width, 24))).join("\n");
+            assert!(plain.contains("46%  Fable 98%") && !plain.contains('▁'), "{plain}");
+        }
+        let full = draw(lit(2.0, true));
+        let text = rows(&draw(view(100, 60))).join("\n");
+        assert!(text.contains("Fable reset 1d 00h") && !text.contains("Fable 2% used"), "{text}");
+        let line = |f: &Frame| f.lines.iter().position(|line| paint::text(&line.spans).contains("Fable ")).unwrap();
+        let at = line(&full);
+        assert_eq!(paint::text(&full.lines[at].spans).matches('▁').count(), 20);
+        scoped.set("pct", 80.into()).ok().unwrap();
+        let changed = draw(lit(3.0, true));
+        let moving = changed.lines[at].live.as_ref().unwrap();
+        assert!(paint::text(&moving.spans(3.0)).contains("Fable 20%"));
+        assert_eq!(paint::text(&moving.spans(3.0)).matches('▁').count(), 20);
+        assert_eq!(paint::text(&moving.spans(3.5)).matches('▁').count(), 4);
+        assert!(!moving.moving(3.6));
+        first.set("streamKey", "another".into()).ok().unwrap();
+        scoped.set("pct", 100.into()).ok().unwrap();
+        assert!(!paint::text(&draw(lit(4.0, true)).lines[at].spans).contains('▁'));
+        scoped.set("resetsAt", now.o().into()).ok().unwrap();
+        let due = draw(lit(5.0, false));
+        assert!(rows(&due).join("\n").contains("Fable ?"));
+        assert!(due.lines[at].live.is_none());
     }
 
     /// Each row between the frame's edges without the blanks that fill it, and a rule as its

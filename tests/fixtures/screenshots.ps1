@@ -58,6 +58,8 @@ function Get-Hotpl8ScreenshotFixture([switch]$Operations,[switch]$TwoAccounts,[s
         $policy.capacity.Remove('3');$policy.labels.Remove('3')
     }
     if($Operations){
+        $status.slots[0].scoped=@(@{name='Fable';pct=23;resetsAt=$status.slots[0].reset7d})
+        $status.slots[1].scoped=@(@{name='Fable';pct=100;resetsAt=$status.slots[1].reset7d})
         $status.collector=@{startedAt=$now.AddSeconds(-45).ToString('o');completedAt=$now.AddSeconds(-42).ToString('o');status='ok'}
         $status.slots[0].observedAt=$now.AddSeconds(-42).ToString('o')
         # The estimates the collector gives these two readings at this fixture's time.
