@@ -852,8 +852,8 @@ CLAUDE: 77% available now (estimate) / 64.5% weekly left; Ready; manual selectio
   Capacity: 77% available now (estimate) / 64.5% weekly left; normal policy
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
   Next reset: +19% available at 2026-09-12T13:23:00.0000000+00:00; assumes no further consumption.
-CODEX: 6.7% available now (estimate) / 35% weekly left; Ready for next launch; native launches; managed sessions need adoption evidence
-  Capacity: 6.7% available now (estimate) / 35% weekly left; normal policy
+CODEX: 16.7% available now (estimate) / 35% weekly left; Ready for next launch; native launches; managed sessions need adoption evidence
+  Capacity: 16.7% available now (estimate) / 35% weekly left; normal policy
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
   Next reset: +2.4% available at 2026-09-12T14:00:00.0000000+00:00; assumes no further consumption.
 Weekly headroom is weighted by plan size, not a token budget. Short/model limits determine readiness.
@@ -1404,10 +1404,10 @@ CLAUDE: 9.8% available now (estimate) / 10.2% weekly left; Ready; automatic sele
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
   Next reset: +15.2% available at 2026-09-12T13:23:00.0000000+00:00; assumes no further consumption.
   Includes reserve allowance.
-CODEX: 0% available now (estimate) / 49.3% weekly left; Unavailable now - see details; native launches; managed sessions need adoption evidence
-  Capacity: 0% available now (estimate) / 49.3% weekly left; normal policy
+CODEX: 6.4% available now (estimate) / 49.3% weekly left; Unavailable now - see details; native launches; managed sessions need adoption evidence
+  Capacity: 6.4% available now (estimate) / 49.3% weekly left; normal policy
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
-  Next reset: +60% available at 2026-09-12T14:00:00.0000000+00:00; assumes no further consumption.
+  Next reset: +54% available at 2026-09-12T14:00:00.0000000+00:00; assumes no further consumption.
 Weekly headroom is weighted by plan size, not a token budget. Short/model limits determine readiness.
 HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
 Claude: active slot 1 | 
@@ -2330,10 +2330,10 @@ CLAUDE: 87% available now (estimate) / 76.8% weekly left; Ready; monitor only
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
   Next reset: +6.3% available at 2026-09-12T13:23:00.0000000+00:00; assumes no further consumption.
   Includes reserve allowance.
-CODEX: 4.4% available now (estimate) / 51% weekly left; Ready for next launch; native launches; managed sessions need adoption evidence
-  Capacity: 4.4% available now (estimate) / 51% weekly left; normal policy
+CODEX: 48.8% available now (estimate) / 51% weekly left; Ready for next launch; native launches; managed sessions need adoption evidence
+  Capacity: 48.8% available now (estimate) / 51% weekly left; normal policy
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
-  Next reset: +35.6% available at 2026-09-13T06:00:00.0000000+00:00; assumes no further consumption.
+  Next reset: +15.6% available at 2026-09-12T14:00:00.0000000+00:00; assumes no further consumption.
 Weekly headroom is weighted by plan size, not a token budget. Short/model limits determine readiness.
 HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
 Claude: active slot 1 | 

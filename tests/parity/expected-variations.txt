@@ -3,7 +3,7 @@
 # values or of its refusal.
 # Written by tests/test-native-parity.ps1 -Update. Review a change here; do not edit by hand.
 fuzz 1-1 from empty lease ledger, policy of policy version one with newer settings | ruled f2d5a16b65b62e73 | ruled f2d5a16b65b62e73 | ruled f2d5a16b65b62e73 | ruled f2d5a16b65b62e73
-fuzz 1-2 from critical allowance, policy of capacity profile of the other provider | answer f8853c4b1618a0d4 | answer d35e666a6733c6a8 | answer 6f33e3fe2119c3d4 | answer 5fd61bb6f3c176b8
+fuzz 1-2 from critical allowance, policy of capacity profile of the other provider | answer 828bc26a059c3849 | answer 3507b93b041d991d | answer 649d570cf3714524 | answer 661e0be35416b701
 fuzz 1-3 from no definitions at all | ruled 8d6b6eb4cb1528e5 | ruled 8d6b6eb4cb1528e5 | ruled 8d6b6eb4cb1528e5 | ruled 8d6b6eb4cb1528e5
 fuzz 1-4 from no providers configured, policy of windows that reset before the reading | answer 139f93029b0db004 | answer 1a2a69562134315d | answer b60273e21ef67c43 | answer 7b6459a212ec36b0
 fuzz 1-5 from readings one second past the age limit | answer bcab400301fc1aaa | answer 45b0e678944151a9 | answer 272476d362f3c071 | answer 077b59070e568591
@@ -37,7 +37,7 @@ fuzz 1-32 from Codex window with an unknown name | answer c3d021f40a0e130c | ans
 fuzz 1-33 from active account not enrolled | answer d3ba5f41b1291413 | answer 72ddade2be9406b7 | answer 10fd56f3c8d0e37e | answer 51e96e79e37e7175
 fuzz 1-34 from windows that reset before the reading | ruled 661ad1096544b1b4 | ruled 661ad1096544b1b4 | ruled 661ad1096544b1b4 | ruled 661ad1096544b1b4
 fuzz 1-35 from policy version four | ruled 52ed63f20b082fb0 | ruled 52ed63f20b082fb0 | ruled 52ed63f20b082fb0 | ruled 52ed63f20b082fb0
-fuzz 1-36 from critical allowance drained to zero, policy of windows that reset before the reading | answer 35f32be832dd2952 | answer 8a8d1e4e0516ceba | answer e791d3e40e2a34b8 | answer 2482e9b89f5c9b47
+fuzz 1-36 from critical allowance drained to zero, policy of windows that reset before the reading | answer 7d65a7c35ff0c1f5 | answer 4e96066e2f99c78a | answer a0871781d8203347 | answer 43e02bcdddff5fc9
 fuzz 1-37 from two providers of the Claude driver | ruled 17576d07a8bc4ed3 | ruled 17576d07a8bc4ed3 | ruled 17576d07a8bc4ed3 | ruled 17576d07a8bc4ed3
 fuzz 1-38 from capacity profile of the other provider | answer bf548b7ff340839b | answer 8fa761802716ac64 | answer 6dc2f78af3658379 | answer 92804c375aaf9799
 fuzz 1-39 from empty policy file | stopped dec21719bcd30400 | stopped dec21719bcd30400 | stopped dec21719bcd30400 | stopped dec21719bcd30400
@@ -184,16 +184,16 @@ fuzz 1-179 from two providers of the Claude driver | ruled 17576d07a8bc4ed3 | ru
 fuzz 1-180 from readings without reset times | answer d8c40fb483a8492b | answer dabdc60c5d8e790c | answer 00c8c87910e93c21 | answer a152a2ae1005139f
 fuzz 1-181 from rotation hold that ended, policy of rotation held | answer b9b8c9ff981acfaa | answer a4de4e5cf8aac3b7 | answer 4ff5a120d995cb48 | answer 692771dd98f9cf77
 fuzz 1-182 from lease ledger that is not an object | stopped 901cd41fa6a35beb | stopped 901cd41fa6a35beb | stopped 901cd41fa6a35beb | stopped 901cd41fa6a35beb
-fuzz 1-183 from collector running | answer 38140af2e4741a2c | answer 94a9b8631847c609 | answer 1f4d0f03c7ce5484 | answer f3e38934a4d55f67
+fuzz 1-183 from collector running | answer 3d491a7c92cb9c7c | answer 05d1eb4d806b101c | answer 8675c84a34edb705 | answer bc3de55036dadda5
 fuzz 1-184 from Codex windows that do not add up | answer 6c988efc5be0ee42 | answer 264cad9d4448754e | answer 52565ac418d4ddc0 | answer 505156eb604b1422
-fuzz 1-185 from policy version one | answer ccd66ab63f298b35 | answer 243f4d4b97ed470f | answer afa95a794f5b73c4 | answer 6b29683eb6a01b7b
+fuzz 1-185 from policy version one | answer 4c7cb6fe72c37596 | answer a5d601ae15baff6e | answer 87952ad7f6d008fd | answer b9add3cff869382a
 fuzz 1-186 from critical allowance with stored state | answer 443954ad95d6b0ae | answer 58f5a944eb4b0f40 | answer cfd6ef3dc6d78d18 | answer 86f72abfa4e92c3c
 fuzz 1-187 from order balanced | answer 241c09f1d16eb41a | answer de94ef8ab4dfa325 | answer 69967681bc6eb06f | answer 5ed73e87f1fced12
 fuzz 1-188 from forecast hours | answer 417d920617b167f1 | answer 2d54f29d680c2095 | answer 9493d0da5a4b2eda | answer 3c511da58893bca2
 fuzz 1-189 from scoped model limits with capacity | answer 816db20615204e2d | answer f2e94b0e93efea26 | answer 252ab8c291e279a7 | answer 07eeba550dd91a2c
 fuzz 1-190 from scoped model limits not observed | answer 15cd29d3ca7f9ca2 | answer fd1e8f2a916e6b61 | answer 12720b670c0ca359 | answer 1699aa5784494dec
 fuzz 1-191 from policy version three with one home enrolled twice | ruled d859e2663a563af5 | ruled d859e2663a563af5 | ruled d859e2663a563af5 | ruled d859e2663a563af5
-fuzz 1-192 from every account below its margin | answer f892a7ed4c4aeb4a | answer 2f93a20cbdbf5fd5 | answer 12884f922b9085c4 | answer de72ad352ff4b4ab
+fuzz 1-192 from every account below its margin | answer 37bad848d68f6f98 | answer 3ad0cdcf32b371d8 | answer 85118e128afb4afe | answer 99bf15ea4f780e88
 fuzz 1-193 from collector overdue | answer fabf51bd3e2ccafd | answer 96a1ffc4bfbc7c47 | answer baf560de03389c6a | answer a2e9aa6995155e1c
 fuzz 1-194 from readings without usage | answer 9533bc4bc984b397 | answer a7f88e3b2181d7df | answer e6348a7ed8b1bb69 | answer afb7670c76a58b4f
 fuzz 1-195 from preview policy that is invalid | ruled 22e5c61130c5dfbb | ruled 22e5c61130c5dfbb | ruled 22e5c61130c5dfbb | ruled 22e5c61130c5dfbb
@@ -213,7 +213,7 @@ fuzz 1-208 from a shipped provider moved in the display order, policy of announc
 fuzz 1-209 from policy version three with one provider, policy of no 5-hour limit | answer 52d8da5519cd2d3c | answer 0db0f85da5abc06c | answer 1eca91d548dff4e0 | answer 1dfd07e868e91145
 fuzz 1-210 from collector shape with Windows line ends and no byte order mark | answer 7f66010cf4cac8a6 | answer ec9bb8c7c298cf4d | answer 2274f63ec7b8fb23 | answer ce486d322010aaf7
 fuzz 1-211 from Codex meter missing | answer 8cc8517c6941fccf | answer 53f83082fe651203 | answer 811ce969d59c98e1 | answer 3187ff4b0065db0f
-fuzz 1-212 from lease and manual pause, pause later | answer 619d9c9cfbe9c131 | answer 8ef23c49686afb42 | answer 0026eb88cf0f08e5 | answer eaa4efdfd31ff288
+fuzz 1-212 from lease and manual pause, pause later | answer c56a4faa21d6615f | answer 16d4a956b6ee06cd | answer 98b5a8a611bd2ebb | answer 6ceff9c79682e6c7
 fuzz 1-213 from fractional settings | stopped 9c1690cd87a15f22 | stopped 9c1690cd87a15f22 | stopped 9c1690cd87a15f22 | stopped 9c1690cd87a15f22
 fuzz 1-214 from fractional settings | answer 4b03513168cba3d5 | answer 4c9b0203370910b9 | answer 4e7fbbe9886175b3 | answer 9975661e3bea2c80
 fuzz 1-215 from a copy without the Claude definition and no Claude accounts, policy of order balanced | ruled d415f8457933fac5 | ruled d415f8457933fac5 | ruled d415f8457933fac5 | ruled d415f8457933fac5
@@ -222,7 +222,7 @@ fuzz 1-217 from active account below its margin, policy of policy version three 
 fuzz 1-218 from number with more digits than a decimal holds | answer f7821e88480e1b43 | answer 649c46042e613f34 | answer d58bb42ea60ef555 | answer 942a3fb469f6cf19
 fuzz 1-219 from lease ledger with an extra field | answer 4cc9cd93c4926d78 | answer d9089ad00be32be3 | answer 575ffad3562ebe6d | answer 0c221b9d81baee49
 fuzz 1-220 from policy version three with one provider, policy of policy with a reserve that is not enrolled | ruled bad8f9ffcc03f82f | ruled bad8f9ffcc03f82f | ruled bad8f9ffcc03f82f | ruled bad8f9ffcc03f82f
-fuzz 1-221 from a third provider never observed, policy of policy version one | answer c3a1f231745aa650 | answer a0546326528b3ba0 | answer 3338304f3ec8d653 | answer 9d1a3f91f80ae45c
+fuzz 1-221 from a third provider never observed, policy of policy version one | answer 93a0e2ca3e7ddde7 | answer 76d79525b732b212 | answer decece75f5cf7dcc | answer 4a348a262c7e1b07
 fuzz 1-222 from same slot observed twice | answer 1838b4a5a9fdbc81 | answer 53b53b6832fd8ac0 | answer 4212c5f51d01e9ab | answer 58726cbfb34ec137
 fuzz 1-223 from same subscription enrolled twice, policy of announcements with Claude only | ruled f2d5a16b65b62e73 | ruled f2d5a16b65b62e73 | ruled f2d5a16b65b62e73 | ruled f2d5a16b65b62e73
 fuzz 1-224 from providers that share a place in the display order, policy of critical allowance with stored state | ruled 221d7f7c6f91cc92 | ruled 221d7f7c6f91cc92 | ruled 221d7f7c6f91cc92 | ruled 221d7f7c6f91cc92
@@ -277,7 +277,7 @@ fuzz 1-272 from large whole numbers | answer a7dbe00104d56c4e | answer 2bf29efa5
 fuzz 1-273 from number with an exponent | answer 3129bab45e970120 | answer 33d60acd7c626deb | answer 54cb975c98944d78 | answer 2f6443b343e9a4d5
 fuzz 1-274 from number with an exponent | answer d6ca5866d4efb217 | answer d4abfee35c0c8055 | answer b074c5c4f721489c | answer e47dd6cf4e540b9c
 fuzz 1-275 from no 5-hour limit | answer e6d846b637233485 | answer be84ec063d0f7c26 | answer 7774558f3301a7f0 | answer 8a61cac91a653120
-fuzz 1-276 from account marked not fresh | answer a2d2b28ce362f64c | answer 64e835e140d96c27 | answer 8aa6855404618e18 | answer 7de339c8f939eccb
+fuzz 1-276 from account marked not fresh | answer 89a1e8c0fc979f62 | answer 9394cec24575ad43 | answer 7cafc26265f4fa48 | answer 195df0b306b7214c
 fuzz 1-277 from manual pause, collector.json of every Codex account parked | answer eb56a6bf3b3598f0 | answer 1c281d6f6660b5b5 | answer 9fc725d418d16aa4 | answer 8a9ad301e9115411
 fuzz 1-278 from windows that already reset | answer 122190ae54348291 | answer 32c717e5454117e8 | answer b172829656eda48b | answer 548e942e450281c2
 fuzz 1-279 from text where a percentage belongs | stopped ff22798fe81eb6bc | stopped ff22798fe81eb6bc | stopped ff22798fe81eb6bc | stopped ff22798fe81eb6bc
@@ -318,7 +318,7 @@ fuzz 1-313 from stored decisions for another provider | answer 3f6d9019d74dd0a0 
 fuzz 1-314 from collector running | answer aa60e3fcd6ef7d95 | answer 5ad19094da89cc76 | answer 7047074b9e42f024 | answer 95d9c83663fb76c6
 fuzz 1-315 from capacity profiles | stopped 9af3999b1377f41b | stopped 9af3999b1377f41b | stopped 9af3999b1377f41b | stopped 9af3999b1377f41b
 fuzz 1-316 from critical allowance drained to zero, policy of pause reason with control characters | ruled 22e5c61130c5dfbb | ruled 22e5c61130c5dfbb | ruled 22e5c61130c5dfbb | ruled 22e5c61130c5dfbb
-fuzz 1-317 from policy version one | answer 3ef8b0297f960344 | answer 2d0fb2d9391029c4 | answer e82af864ffb7ac2c | answer 90d06dc6bbc2b4cb
+fuzz 1-317 from policy version one | answer 34e9cfbd69b0668e | answer 982a680341f22e3a | answer fae93082c3b1ddb7 | answer 97e02dbdc85aec41
 fuzz 1-318 from time without seconds, automation-pause.json of lease and manual pause, pause later, automation-leases.json of lease and manual pause, pause later | answer 041c8ae8fef75566 | answer 28f472136eb69b4d | answer aa7b50d19a162836 | answer e886c5da28136cb4
 fuzz 1-319 from automatic mode with selection off | answer c7af7f20a7198287 | answer d1a52b8b1cb3a957 | answer 271c56425a681518 | answer 345bf799bda1f8f8
 fuzz 1-320 from order weekly-expiry with the second account active, policy of one agent lease | answer 77338b1af006d261 | answer a9f4f5e67e14a58c | answer 3c921cd6cfb7f853 | answer 7bdf970b0dca0c89
@@ -337,7 +337,7 @@ fuzz 1-332 from definition of a capability its driver has not, automation-pause.
 fuzz 1-333 from definition that is not JSON, policy of Codex only, automation-pause.json of pause file without an end | stopped 7619b9b5a430ade9 | stopped 7619b9b5a430ade9 | stopped 7619b9b5a430ade9 | stopped 7619b9b5a430ade9
 fuzz 1-334 from account needs sign-in, policy of collector shape | answer 6ff71ed0703637d1 | answer b9636e3ab791f475 | answer 22fab6f6bc83d5a3 | answer 0c9086d7e3c0d29d
 fuzz 1-335 from one Codex account without capacity | answer ff76f270c9ffc013 | answer 3269d835d5b0c231 | answer 1925d2cec0c5091e | answer c2f54cc4db34cfc1
-fuzz 1-336 from readings too small to write without an exponent, policy of fractional readings | answer 26af3195b63fe9e7 | answer f9526caf3136f91c | answer 601dd03cdb765415 | answer 59e1b60bda13b29f
+fuzz 1-336 from readings too small to write without an exponent, policy of fractional readings | answer e6e5cc9c2e87088c | answer 3317d045977937eb | answer c470503cb92154b7 | answer 0e840d07104ec6a5
 fuzz 1-337 from readings too small to write without an exponent | answer bb28d5b18ea17848 | answer 42eb41d962f0482e | answer 0c0018415ef00add | answer 64d18da861479208
 fuzz 1-338 from definition with an unknown driver | ruled 61998696d39f7f08 | ruled 61998696d39f7f08 | ruled 61998696d39f7f08 | ruled 61998696d39f7f08
 fuzz 1-339 from announcements with Claude only, policy of lease with the wrong end | answer f8a7b51969da5447 | answer 97d2b3aaa6e56b93 | answer 1d6092ac228073ec | answer f76735ed906de046
@@ -391,7 +391,7 @@ fuzz 1-386 from order balanced | answer b4908a289b974afe | answer a1a3af52463c08
 fuzz 1-387 from Codex only | answer 2dffef5a905a4c20 | answer 86bceab098026c7d | answer 46c828096ff79488 | answer 2156328badce8cde
 fuzz 1-388 from order soonest-reset | answer cb20f0f385333897 | answer b3715a812c910f55 | answer 69967681bc6eb06f | answer 5ed73e87f1fced12
 fuzz 1-389 from preview policy without a stored policy | answer c5d8708f1b5c5cf9 | answer 44f06d73cc9f0d92 | answer 3aa4eb5089688ea4 | answer 08d3eb09f4db9d42
-fuzz 1-390 from every account below its margin | answer 90296a9c2a4ac3c7 | answer c7ae8a0018ad7d99 | answer c52156f63ff63149 | answer 84a5bcf36683ed2f
+fuzz 1-390 from every account below its margin | answer 31bf484eb4146cfc | answer 12059b2bbae8eec4 | answer 4b86095f772bff04 | answer 666eafb21996cc76
 fuzz 1-391 from every Codex account parked | answer 4403b1f4aaae6d04 | answer 519b91fd79ac730d | answer a40b9715635c71ca | answer a34539513132b41b
 fuzz 1-392 from Codex account blocked until its reset | stopped 5677e8bae350c986 | stopped 5677e8bae350c986 | stopped 5677e8bae350c986 | stopped 5677e8bae350c986
 fuzz 1-393 from critical setting off while low, automation-leases.json of lease with the wrong end | answer 5b3556817ec401b7 | answer 3f32c2b9b3ebc51e | answer a926a19e70d1ca7a | answer e861701ad46a63e9
@@ -418,7 +418,7 @@ fuzz 1-413 from lease with the wrong end, policy of automatic mode with selectio
 fuzz 1-414 from definition with a window its driver has not | ruled 42f384e3707e1483 | ruled 42f384e3707e1483 | ruled 42f384e3707e1483 | ruled 42f384e3707e1483
 fuzz 1-415 from only released leases, policy of automatic selection while paused | answer a6c9ef3d88e3b0de | answer 276a50ff5e9f9826 | answer 575ffad3562ebe6d | answer 0c221b9d81baee49
 fuzz 1-416 from readings from the future | stopped 9c1690cd87a15f22 | stopped 9c1690cd87a15f22 | stopped 9c1690cd87a15f22 | stopped 9c1690cd87a15f22
-fuzz 1-417 from readings too small to write without an exponent | answer 1cc3546df55765d0 | answer bea341937bef0db9 | answer dce164a5d9f175cd | answer 80634d0edb4fee35
+fuzz 1-417 from readings too small to write without an exponent | answer 77d5263472e7b28b | answer 16dc13b256a80968 | answer 44efd5cb3ce528ab | answer 9648414ac3522fa8
 fuzz 1-418 from lease and manual pause, lease later | answer 62b777d52ac8e1d2 | answer 6177c9ddb0850dc9 | answer ce3dd118a8b98122 | answer a6bee9860e05ac55
 fuzz 1-419 from array where the provider object belongs, policy of readings from the future | stopped 9c1690cd87a15f22 | stopped 9c1690cd87a15f22 | stopped 9c1690cd87a15f22 | stopped 9c1690cd87a15f22
 fuzz 1-420 from fully used | answer 42e9b6cc69a4bc01 | answer 099c727a4dc67595 | answer bd149c90edc04958 | answer 4a627763f52a5ba7
@@ -459,10 +459,10 @@ fuzz 1-454 from manual pause that ended | stopped 5677e8bae350c986 | stopped 567
 fuzz 1-455 from policy with an unknown mode | ruled 22e5c61130c5dfbb | ruled 22e5c61130c5dfbb | ruled 22e5c61130c5dfbb | ruled 22e5c61130c5dfbb
 fuzz 1-456 from policy with an unknown field | ruled 8a428cac4c82bec5 | ruled 8a428cac4c82bec5 | ruled 8a428cac4c82bec5 | ruled 8a428cac4c82bec5
 fuzz 1-457 from order weekly-expiry, policy of policy version three with an unknown provider | ruled 43224384d4110a28 | ruled 43224384d4110a28 | ruled 43224384d4110a28 | ruled 43224384d4110a28
-fuzz 1-458 from policy version one | answer c5bec9e6be794939 | answer 36a03edc341edb3b | answer ceabd8152bf7d842 | answer 410ff46669b32e6d
+fuzz 1-458 from policy version one | answer 2b49cdcfdf2f755b | answer f9451f10da17006d | answer 219e00ef57c99260 | answer 0f5d2886afc9d09f
 fuzz 1-459 from definition with an unknown driver | ruled 61998696d39f7f08 | ruled 61998696d39f7f08 | ruled 61998696d39f7f08 | ruled 61998696d39f7f08
 fuzz 1-460 from stored decisions for another provider | answer bf63e6b86af85702 | answer 6461b2097628ac40 | answer 1d6092ac228073ec | answer f76735ed906de046
-fuzz 1-461 from Codex plan ended, policy of Codex margin beyond one hundred | answer 9f45c3e6474a70e3 | answer 20eec5eaa1297d7a | answer 43320505471b5afe | answer a281920d1ae768a7
+fuzz 1-461 from Codex plan ended, policy of Codex margin beyond one hundred | answer d7814f22d8b63521 | answer b468e878dcf8ba78 | answer 211586148b172a11 | answer 933670dfe4032dc9
 fuzz 1-462 from every account disabled, automation-pause.json of policy and pause only | answer ad8454406020af84 | answer 67cd91ac4f6cd349 | answer 0d0e2baea422bede | answer 35c4f219608873ab
 fuzz 1-463 from lease with the wrong end, policy of fractional settings | answer 1cc29a6a83dd3f93 | answer 8c8298a6548041b1 | answer 604ca78d26ea6dea | answer f9ecd0cb94e90427
 fuzz 1-464 from announcements outside working days | answer daa412fe69324a0a | answer 9007a3bdee837587 | answer 9541a8d14e0baaff | answer 6cd3120282914e58
@@ -479,7 +479,7 @@ fuzz 1-474 from no capacity settings | answer 0aba6eef8dac3c77 | answer 8d0a89b0
 fuzz 1-475 from lease and a pause file without an end | answer ae3970a7ba3a6395 | answer 93c09e60c7789b8c | answer 59818d52b8529e5e | answer bf527f0145caefc6
 fuzz 1-476 from order weekly-expiry with the second account active | answer 102419a9a6ac5311 | answer 17f011dde8cf64f0 | answer fd3549ea228a081a | answer 622d7282a0dec643
 fuzz 1-477 from readings at the age limit, policy of no providers configured | answer 103a70b91ef65a62 | answer f9450965290326fa | answer 9199035af98ad505 | answer 9199035af98ad505
-fuzz 1-478 from Codex margin beyond one hundred | answer 242156dfa978e41b | answer 7066c06ab6ff849c | answer eaf272b212e5b9c8 | answer 5a7ca29aff793105
+fuzz 1-478 from Codex margin beyond one hundred | answer ea87fb8357c8c1d2 | answer 35f61962f3d2ca8d | answer 12e02d651155517b | answer e845efbcec46dc63
 fuzz 1-479 from definition with a window its driver has not | ruled 42f384e3707e1483 | ruled 42f384e3707e1483 | ruled 42f384e3707e1483 | ruled 42f384e3707e1483
 fuzz 1-480 from order weekly-expiry with the second account active, policy of sign-in near and past its end | answer 01fafbbe6713b73a | answer 7f8f73d88274dbb3 | answer 0d6842429b9e366c | answer 47fb348a6dd18ac0
 fuzz 1-481 from old Microsoft date text | stopped cf823ae4757f244c | stopped cf823ae4757f244c | stopped cf823ae4757f244c | stopped cf823ae4757f244c
