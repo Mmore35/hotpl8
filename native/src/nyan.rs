@@ -287,6 +287,47 @@ mod tests {
     }
 
     #[test]
+    fn the_rainbow_steps_every_two_ticks_in_both_sizes() {
+        let sprite = shipped();
+        for art in [&sprite.full, &sprite.compact] {
+            for (tick, frame) in art.frames.iter().enumerate() {
+                let next = &art.frames[(tick + 1) % art.frames.len()];
+                let holds = frame.iter().zip(next).all(|(a, b)| a[..art.period] == b[..art.period]);
+                assert_eq!(holds, tick % 2 == 0);
+            }
+        }
+    }
+
+    #[test]
+    fn the_trail_meets_the_outline_below_laffys_back_in_every_pose() {
+        let sprite = shipped();
+        for (art, hip, ear) in [(&sprite.full, 26, 36), (&sprite.compact, 15, 21)] {
+            for frame in &art.frames {
+                // The first column contains every rainbow ink, plus open sky.
+                let trail = |pixel: Rgb| pixel != BACKGROUND && frame.iter().any(|row| row[0] == pixel);
+                // Measure at the hip. The ears rise above the back throughout the stride.
+                let back = frame.iter().position(|row| row[hip] == [0; 3]).unwrap();
+                let tip = frame.iter().position(|row| row[ear] == [0; 3]).unwrap();
+                assert!(tip < back);
+                let height = frame.iter().filter(|row| trail(row[0])).count();
+                let attachment = back + 1..=back + height;
+                assert!(trail(frame[back + 1][hip - 4]));
+                for (y, row) in frame.iter().enumerate() {
+                    let join = &row[art.period..];
+                    // The moving tail can cover a whole row of the trail.
+                    if attachment.contains(&y) {
+                        assert_ne!(join[0], BACKGROUND);
+                    }
+                    if let Some(end) = join.iter().rposition(|pixel| trail(*pixel)) {
+                        assert!(attachment.contains(&y));
+                        assert_eq!(join[end + 1], [0; 3]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn whole_cells_show_every_pixel_of_the_drawing() {
         let sprite = shipped();
         for (compact, art) in [(true, &sprite.compact), (false, &sprite.full)] {
@@ -314,16 +355,17 @@ mod tests {
     fn laffy_keeps_her_eyes_and_bell_in_both_sizes_and_every_cell_uses_the_drawing_palette() {
         let sprite = shipped();
         for (tick, small) in sprite.compact.frames.iter().enumerate() {
-            // Laffy bobs by one pixel. Check both blue eyes, their highlights,
-            // cheeks and bell in every pose, including the still first frame.
-            let y = [4, 4, 3, 3, 3, 4][tick % 6];
-            assert_eq!((small[y][21], small[y][27]), ([255; 3], [255; 3]));
-            assert_eq!((small[y + 1][20], small[y + 1][29]), ([255, 164, 186], [255, 164, 186]));
-            for (pixels, eye, left, right, bell_y, bell_x) in [(small, y + 1, 21, 27, y + 3, 18), (&sprite.full.frames[tick], y + 5, 34, 41, y + 9, 30)] {
-                assert_eq!(pixels[eye][left], [57, 154, 248]);
-                assert_eq!(pixels[eye][right], [57, 154, 248]);
-                assert_eq!(pixels[bell_y][bell_x], [255, 194, 64]);
+            // The head leads the body through a one-pixel loop in both grids.
+            let dx = [0, 1, 1, 1, 0, 0][tick % 6];
+            let dy = [0, 0, 1, 1, 1, 0][tick % 6];
+            for (pixels, x, y, bell_x, bell_y) in [(small, 22, 3, 19, 6), (&sprite.full.frames[tick], 37, 7, 33, 12)] {
+                for eye in [x + dx, x + dx + 6] {
+                    assert_eq!(pixels[y + dy][eye], [255; 3]);
+                    assert_eq!(pixels[y + dy + 1][eye], [57, 154, 248]);
+                }
+                assert_eq!(pixels[bell_y + dy][bell_x], [255, 194, 64]);
             }
+            assert_eq!((small[4 + dy][21 + dx], small[4 + dy][29 + dx]), ([255, 175, 199], [255, 175, 199]));
             for (scene, art) in [(Scene { compact: true, cells: false }, &sprite.compact), (HALF, &sprite.full)] {
                 let drawn = |tone: Tone| match tone {
                     Tone::Rgb(rgb) => art.frames[tick].iter().flatten().any(|pixel| *pixel == rgb),
