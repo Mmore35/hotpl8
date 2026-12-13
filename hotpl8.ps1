@@ -133,7 +133,7 @@ try {
         'hotpl8 [watch|setup|add|renew|status|refresh|tick|doctor|version|init|enroll|codex]'
         'setup: connect your first account; add: connect another account. Native sign-in only when needed.'
         'setup/add -AsJson: durable agent onboarding. See docs/onboarding.md.'
-        'renew [-All | -Slot N]: renew Claude sign-ins due within 7 days. For the active account, use /login in Claude Code.'
+        'renew [-All | -Slot N] [-Interactive]: renew Claude sign-ins due within 7 days. Check the active account in Claude Code before using /login.'
         'watch: cached dashboard; Space freezes the view only.'
         'refresh: collect quotas without switching, warming, or recovery prompts.'
         'tick: collect and apply actions enabled by policy; monitor mode prevents actions.'
@@ -176,7 +176,8 @@ try {
     if($Command -eq 'renew'){
         if($PSBoundParameters.ContainsKey('Slot') -and $Slot -cnotmatch '^[1-9][0-9]{0,3}$'){throw 'Use a Claude slot number, for example hotpl8 renew -Slot 2.'}
         if($All -and $Slot){throw 'Use -All or -Slot, not both.'}
-        if([Console]::IsInputRedirected -and -not $Interactive){'hotpl8 renew signs you in through your browser; run it in a terminal. Agents use onboarding with renew and candidateId (docs/agent-api.md).';exit 0}
+        if([Console]::IsInputRedirected -and -not $Interactive){'Run hotpl8 renew in a terminal. With redirected input, use -Interactive only if you can complete a browser sign-in. Agents use onboarding with renew and candidateId (docs/agent-api.md).';exit 0}
+        . (Join-Path $PSScriptRoot 'src/onboarding-native.ps1')
         . (Join-Path $PSScriptRoot 'src/onboarding-ui.ps1')
         Show-Hotpl8Renewal $StateDirectory -All:$All -Slot $Slot
         exit 0

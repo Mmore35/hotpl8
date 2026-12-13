@@ -45,9 +45,11 @@ hotpl8 renew -Slot 2  # one account
 
 HotPl8 names each account before opening Claude's sign-in page. Choose that account in your browser. If the account or organization differs, HotPl8 stops that renewal before saving it to claude-swap. Retry the named slot using a different browser profile. Renewal never enrolls another account or restores a parked one.
 
-Run the command separately on each computer. HotPl8 shows the new end date when available. On macOS the active account's end date can be hidden in Keychain, so you may need to sign in again without an advance warning.
+Run the command separately on each computer. If your terminal redirects input, add `-Interactive` when you're there to complete the browser sign-in. HotPl8 shows the new end date when available.
 
-The account Claude Code is using now is the exception: renew it in Claude Code with `/login`. HotPl8 renews its own stored copy of an account, and its next switch saves Claude Code's live sign-in over that copy, so a renewal of the account in use would be lost. Renew says so instead of opening a sign-in.
+For the active account, `renew` checks `claude auth status --json` and uses the reported end date only when the account and organization match. This can show a date even when macOS Keychain hides it from the collector. If Claude Code can't confirm the date, a renewal warning labels any saved date as unconfirmed. The check leaves the saved usage reading and switching rules alone.
+
+If Claude Swap asks for sign-in while Claude Code still works, check `/usage` in Claude Code. A working report can mean the saved copy is out of date. If Claude Code asks you to sign in or your sign-in is due, run `/login` there. HotPl8 skips the browser for this account because the next switch would overwrite a separate renewal with Claude Code's live sign-in.
 
 An agent renews one slot at a time using `begin` with `provider: "claude"`, `renew: true` and a `candidateId` such as `claude-2` ([JSON interface](agent-api.md#connect-an-account)).
 
