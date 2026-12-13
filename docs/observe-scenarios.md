@@ -90,7 +90,7 @@ change needs at least one check whose two expectations differ.
 | `fixture` | `{ "operations": true }` or `{ "twoAccounts": true }` turns on the fixture's switch of that name; the candidate's fixture must have it |
 | `patches` | Changes to the fixture's `status` or `policy` before anything runs. `path` is dotted (`slots.0.used5h`); an array element is set by an existing index. `value` replaces what is there, or `"remove": true` removes it |
 | `steps` | The timeline: each a `name` and an offset `at` from the fixture's clock (`0`, `+3h`, `90m`, `-1d`, `30s`). Without steps, one step `start` at `0` |
-| `captures` | Extra captures, each an `id`, a `surface` (`watch`, `status`, `status-json`, `explain`, `tray`) and, for `watch`, a `size` such as `120x30`, with optional `mode` (`plain` or `ansi`), `at`, `frozen` and `offset` |
+| `captures` | Extra captures, each an `id`, a `surface` (`watch`, `nyan`, `status`, `status-json`, `explain`, `tray`) and, for `watch` or `nyan`, a `size` such as `120x30`, with optional `mode` (`plain` or `ansi`), `at`, `frozen` and `offset` |
 | `checks` | Each names a `step` and a `capture` and tests one of: `text` (the text appears), `match` (a .NET regular expression matches), `json` (a dotted path into a JSON surface, compared as text). `candidate` and `baseline` are both required: `true` or `false` for `text` and `match`, the expected value for `json` (`"11.8"`, `"true"`, `"null"`, `"(missing)"`) |
 
 In a patch value, `"@now"` is the fixture's time as ISO 8601 and `"@epoch"` the same as Unix
