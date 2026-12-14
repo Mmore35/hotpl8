@@ -419,6 +419,9 @@ pub fn collect(c: &Collection) -> R<V> {
         decision.set("selected", selected.clone())?;
         if selected.ne(&prior)? {
             decision.set("selectedAt", now.o().into())?;
+        } else if selected.t()? && state.g("selectedAt")?.t()? {
+            // A hold can keep the prior choice even when critical ranking proposed a change.
+            decision.set("selectedAt", state.g("selectedAt")?)?;
         }
         let emergency = decision.g("active")?.t()?;
         let mut accounts = Vec::new();
@@ -736,6 +739,31 @@ mod tests {
         assert_eq!(at(&row(&second, "a"), &["observedAt"]), json::text(&lab.now()));
     }
 
+    #[test]
+    fn a_hold_keeps_the_original_selection_time_when_critical_ranking_changes() {
+        let lab = Lab::new();
+        let policy = lab.policy(&["a", "b"], vec![("critical", obj! {"enabled" => true})]);
+        let first = lab.collect(&policy, &V::Null, &|home, _| account(of(home), "plus", if of(home) == "a" { 82 } else { 90 }));
+        assert_eq!(at(&first, &["recommendedSlot"]), r#""a""#);
+
+        // The dwell has elapsed. Only the hold keeps the first choice.
+        lab.pass(1200);
+        std::fs::write(lab.directory.join("hold.json"), r#"{"until":"2026-10-07T12:21:00Z","reason":"lunch"}"#).unwrap();
+        let read = |home: &str, _: u64| {
+            lab.pass(6);
+            lab.spent.set(lab.spent.get() + 6_000);
+            HomeRead { elapsed_ms: 6_000, ..account(of(home), "plus", if of(home) == "a" { 90 } else { 82 }) }
+        };
+        let held = lab.collect(&policy, &first, &read);
+        assert_eq!(at(&held, &["critical", "codex", "ranked"]), r#"["b","a"]"#);
+        assert_eq!(at(&held, &["recommendedSlot"]), r#""a""#);
+        assert_eq!(at(&held, &["critical", "codex", "selectedAt"]), json::text(NOON));
+
+        lab.pass(60);
+        let released = lab.collect(&policy, &held, &read);
+        assert_eq!(at(&released, &["recommendedSlot"]), r#""b""#);
+        assert_eq!(at(&released, &["critical", "codex", "selectedAt"]), json::text(&lab.now()));
+    }
     #[test]
     fn the_account_attempted_longest_ago_is_read_first() {
         let lab = Lab::new();
