@@ -316,6 +316,12 @@ try{
     [IO.File]::Delete($gone)
     $diagnostic=Invoke-Hotpl8Process $ps @('-NoProfile','-ExecutionPolicy','Bypass','-File',$setup,'-Operation','doctor','-StateDirectory',$dir,'-SettingsPath',$settingsPath,'-IntegrationDirectory',$managedIntegration) 30000
     Assert ($diagnostic.exitCode -ne 0) 'a Codex that has gone leaves the bridge unready'
+    $beforeRepair=[IO.File]::ReadAllText($bridgeConfig)
+    $busy=[IO.File]::Open((Join-Path $managedIntegration 'setup.lock'),'OpenOrCreate','ReadWrite','None')
+    try{
+        $blocked=Invoke-Hotpl8Process $ps $again 45000
+        Assert ($blocked.exitCode -ne 0 -and [IO.File]::ReadAllText($bridgeConfig) -ceq $beforeRepair) 'a busy setup lock leaves the missing pin untouched'
+    }finally{$busy.Dispose()}
     $repinned=Invoke-Hotpl8Process $ps $again 45000
     Assert ($repinned.exitCode -eq 0 -and [IO.Path]::GetFullPath((Read-Hotpl8Json $bridgeConfig).codex) -eq [IO.Path]::GetFullPath($exe)) 'installing again names Codex anew when the one setup named has gone'
     $diagnostic=Invoke-Hotpl8Process $ps @('-NoProfile','-ExecutionPolicy','Bypass','-File',$setup,'-Operation','doctor','-StateDirectory',$dir,'-SettingsPath',$settingsPath,'-IntegrationDirectory',$managedIntegration) 30000
