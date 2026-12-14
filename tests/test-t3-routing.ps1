@@ -1,4 +1,7 @@
 # Offline broker, native launcher and reversible settings integration.
+# If setup cannot find Get-FileHash when launched from PowerShell 7, start this
+# suite in Windows PowerShell 5.1 with its System32 module directory first in
+# PSModulePath. Unsetting the variable alone can still leave nested setup without it.
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 . (Join-Path $root 'src/native.ps1')
