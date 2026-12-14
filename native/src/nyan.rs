@@ -1,6 +1,5 @@
-//! The cat `hotpl8 nyan` flies across the top of the dashboard: the sprite a release ships
-//! in data/nyan-frames.json (THIRD_PARTY_NOTICES.md says whose it is), its rainbow tiled
-//! across the frame, and stars drifting through the open sky.
+//! Laffy flies across the top of the `hotpl8 nyan` dashboard. The release ships both
+//! drawings in data/nyan-frames.json. The rainbow tiles across the frame behind her.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -143,7 +142,7 @@ const TWINKLE: [Tone; 4] = [Tone::Muted, Tone::Text, Tone::Muted, Tone::Border];
 
 /// The cat without colour or motion, for output that is not a terminal.
 pub fn plain() -> Vec<Vec<Span>> {
-    ["  ~~~~~~[::::] /\\_/\\", "  ~~~~~~[::::]( o.o )  hotpl8 / nyan", "         \"  \"  \" \""].iter().map(|line| vec![Span::plain(line)]).collect()
+    ["  *    ~\\_..__ /\\_/\\", "  =====(  ||  (=^.^=)  hotpl8 / nyan", "     +  (_/--o(_/  *"].iter().map(|line| vec![Span::plain(line)]).collect()
 }
 
 impl Sprite {
@@ -277,14 +276,55 @@ mod tests {
         assert!(scene(0.0) != scene(1.0 / 12.0));
         // Twelve frames a second, twelve frames: the cat is where it was a second on, the stars are not.
         assert!(scene(0.0) != scene(1.0));
-        // The first star starts behind the rainbow, comes round into the open sky right of the cat
+        // The upper-half star starts above the rainbow, wraps around to the right of the cat
         // and moves twelve cells left a second.
         let star = |seconds: f64| {
             let row = sprite.row(HALF, seconds, 108, 0);
-            let at = row.iter().position(|span| TWINKLE.contains(&span.tone) && span.background.is_none() && span.text != " ".repeat(span.text.chars().count()));
+            let at = row.iter().position(|span| TWINKLE.contains(&span.tone) && span.background.is_none() && span.text.starts_with('▀'));
             at.map(|at| crate::paint::cells(&text(&row[..at])))
         };
-        assert_eq!((star(0.0), star(1.0), star(1.5)), (None, Some(102), Some(96)));
+        assert_eq!((star(0.0), star(1.0), star(1.5)), (Some(8), Some(102), Some(96)));
+    }
+
+    #[test]
+    fn the_rainbow_steps_every_two_ticks_in_both_sizes() {
+        let sprite = shipped();
+        for art in [&sprite.full, &sprite.compact] {
+            for (tick, frame) in art.frames.iter().enumerate() {
+                let next = &art.frames[(tick + 1) % art.frames.len()];
+                let holds = frame.iter().zip(next).all(|(a, b)| a[..art.period] == b[..art.period]);
+                assert_eq!(holds, tick % 2 == 0);
+            }
+        }
+    }
+
+    #[test]
+    fn the_trail_meets_the_outline_below_laffys_back_in_every_pose() {
+        let sprite = shipped();
+        for (art, hip, ear) in [(&sprite.full, 26, 36), (&sprite.compact, 15, 21)] {
+            for frame in &art.frames {
+                // The first column contains every rainbow ink, plus open sky.
+                let trail = |pixel: Rgb| pixel != BACKGROUND && frame.iter().any(|row| row[0] == pixel);
+                // Measure at the hip. The ears rise above the back throughout the stride.
+                let back = frame.iter().position(|row| row[hip] == [0; 3]).unwrap();
+                let tip = frame.iter().position(|row| row[ear] == [0; 3]).unwrap();
+                assert!(tip < back);
+                let height = frame.iter().filter(|row| trail(row[0])).count();
+                let attachment = back + 1..=back + height;
+                assert!(trail(frame[back + 1][hip - 4]));
+                for (y, row) in frame.iter().enumerate() {
+                    let join = &row[art.period..];
+                    // The moving tail can cover a whole row of the trail.
+                    if attachment.contains(&y) {
+                        assert_ne!(join[0], BACKGROUND);
+                    }
+                    if let Some(end) = join.iter().rposition(|pixel| trail(*pixel)) {
+                        assert!(attachment.contains(&y));
+                        assert_eq!(join[end + 1], [0; 3]);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -312,11 +352,20 @@ mod tests {
     }
 
     #[test]
-    fn the_small_cat_keeps_its_eyes_and_every_cell_a_colour_of_the_drawing() {
+    fn laffy_keeps_her_eyes_and_bell_in_both_sizes_and_every_cell_uses_the_drawing_palette() {
         let sprite = shipped();
         for (tick, small) in sprite.compact.frames.iter().enumerate() {
-            // The highlight in each eye, and the cheek beside it.
-            assert_eq!((small[5][21], small[5][27], small[6][20], small[6][29]), ([255; 3], [255; 3], [255, 175, 199], [255, 175, 199]));
+            // The head leads the body through a one-pixel loop in both grids.
+            let dx = [0, 1, 1, 1, 0, 0][tick % 6];
+            let dy = [0, 0, 1, 1, 1, 0][tick % 6];
+            for (pixels, x, y, bell_x, bell_y) in [(small, 22, 3, 19, 6), (&sprite.full.frames[tick], 37, 7, 33, 12)] {
+                for eye in [x + dx, x + dx + 6] {
+                    assert_eq!(pixels[y + dy][eye], [255; 3]);
+                    assert_eq!(pixels[y + dy + 1][eye], [57, 154, 248]);
+                }
+                assert_eq!(pixels[bell_y + dy][bell_x], [255, 194, 64]);
+            }
+            assert_eq!((small[4 + dy][21 + dx], small[4 + dy][29 + dx]), ([255, 175, 199], [255, 175, 199]));
             for (scene, art) in [(Scene { compact: true, cells: false }, &sprite.compact), (HALF, &sprite.full)] {
                 let drawn = |tone: Tone| match tone {
                     Tone::Rgb(rgb) => art.frames[tick].iter().flatten().any(|pixel| *pixel == rgb),

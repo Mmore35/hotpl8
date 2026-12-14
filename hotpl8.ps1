@@ -2,7 +2,7 @@
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('watch', 'nyan', 'status', 'refresh', 'tick', 'codex', 'doctor', 'version', 'help', 'init', 'enroll', 'setup', 'add', 'explain', 'accounts', 'park', 'unpark', 'pause', 'resume', 'continue', 'capabilities', 'history', 'tray', 'update-check', 'update', 'agent', 'mcp', 'delivery', 'preview', 'observe')]
+    [ValidateSet('watch', 'nyan', 'status', 'refresh', 'tick', 'codex', 'doctor', 'version', 'help', 'init', 'enroll', 'setup', 'add', 'renew', 'explain', 'accounts', 'park', 'unpark', 'pause', 'resume', 'continue', 'capabilities', 'history', 'tray', 'update-check', 'update', 'agent', 'mcp', 'delivery', 'preview', 'observe', 'resets')]
     [string]$Command = 'watch',
     [string]$Slot,
     [string]$Model,
@@ -45,6 +45,12 @@ param(
     [switch]$InstallDependencies,
     [switch]$DeviceCode,
     [switch]$Yes,
+    [string]$Redeem,
+    [Nullable[int]]$SetCount,
+    [ValidateSet('fable','5h','weekly','full')][string]$Kind,
+    [string]$ExpiresAt,
+    [switch]$OpenUsage,
+    [switch]$All,
     [string]$SignInCode,
     [Parameter(Position = 1, ValueFromRemainingArguments = $true)]
     [string[]]$CodexArguments
@@ -91,6 +97,54 @@ try {
     $StateDirectory = Resolve-Hotpl8StateDirectory $StateDirectory $PSScriptRoot
     Initialize-Hotpl8OnboardingTools $StateDirectory
 
+    if($Command -eq 'resets'){
+        $allowed=@('Command','Provider','Slot','StateDirectory','CodexExecutable','AsJson','Redeem','Yes','SetCount','Kind','ExpiresAt','OpenUsage')
+        if(@($PSBoundParameters.Keys|Where-Object{$_ -notin $allowed}).Count){throw 'See hotpl8 help for reset options.'}
+        if($OpenUsage){
+            if($Provider -ne 'claude' -or $Slot -or $Redeem -or $Yes -or $null -ne $SetCount -or $Kind -or $ExpiresAt -or $AsJson){
+                throw 'Use hotpl8 resets -Provider claude -OpenUsage to open Claude settings.'
+            }
+            $url='https://claude.ai/settings/usage'
+            'Check the signed-in Claude account before confirming a reset. '+$url
+            if($env:OS -eq 'Windows_NT'){Start-Process $url}else{& /usr/bin/open $url}
+            exit 0
+        }
+        if($Yes -and -not $Redeem){throw '-Yes requires -Redeem REFERENCE.'}
+        if(($Kind -or $ExpiresAt) -and $null -eq $SetCount){throw 'Use -SetCount with -Kind and optional -ExpiresAt.'}
+        if(-not $PSBoundParameters.ContainsKey('Provider') -and -not $Slot){$Provider=''}
+        $result=Invoke-Hotpl8Rule 'resets' @{
+            directory=$StateDirectory;provider=$Provider.ToLowerInvariant();slot=$Slot;executable=$CodexExecutable
+            redeem=$Redeem;yes=[bool]$Yes;setCount=$SetCount;kind=([string]$Kind).ToLowerInvariant();expiresAt=$ExpiresAt
+        }
+        if($AsJson){$result|ConvertTo-Json -Depth 10}
+        elseif($result.outcome){
+            switch($result.outcome){
+                'reset'{'Redeemed one banked reset on Codex ['+$Slot+']. Run hotpl8 refresh to update the dashboard.'}
+                'alreadyRedeemed'{'Already redeemed. No additional reset used. Run hotpl8 refresh.'}
+                'noCredit'{'No banked reset available. Run hotpl8 refresh.'}
+                'nothingToReset'{'No eligible window to reset. No reset used.'}
+            }
+        }else{
+            foreach($account in $result.accounts){
+                $bank=$account.bankedResets
+                $line=$account.provider+' ['+$account.slot+']  '
+                if($null -eq $bank){$line+='resets unknown'}
+                else{$line+=[string]$bank.availableCount+' banked ('+$bank.source+')'}
+                if(-not $account.fresh){$line+='  [no fresh reading]'}
+                ConvertTo-Hotpl8SafeText $line
+                foreach($credit in $bank.credits){
+                    $detail=if($credit.reference){'reference '+$credit.reference}else{[string]$credit.availableCount+' '+$credit.kind}
+                    if($credit.expiresAt){$detail+='  expires '+([datetimeoffset]$credit.expiresAt).ToLocalTime().ToString('yyyy-MM-dd HH:mm zzz')}
+                    ConvertTo-Hotpl8SafeText ('  '+$detail)
+                }
+                if($account.provider -eq 'codex' -and $bank.availableCount -gt 0 -and -not $bank.credits){'  Check /usage in Codex to redeem a count-only offer.'}
+            }
+            if($result.accounts.provider -contains 'codex'){'Experimental Codex detection and redemption. To spend one banked reset, run hotpl8 resets -Slot ID -Redeem REFERENCE -Yes'}
+            if($result.accounts.provider -contains 'claude'){'Check or use Claude resets with hotpl8 resets -Provider claude -OpenUsage. Update the manual count after use.'}
+        }
+        exit 0
+    }
+
     if($Command -in @('agent','mcp')){
         . (Join-Path $PSScriptRoot 'src/agent-api.ps1')
         [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false)
@@ -127,15 +181,19 @@ try {
     # These commands do not need an existing policy or a provider observation.
     if ($Command -eq 'version') { Exit-Hotpl8Native $PSScriptRoot 'version' '' '' $AsJson }
     if ($Command -eq 'help') {
-        'nyan: dashboard with animated Nyan Cat; -ReducedMotion / -NoColor supported.'
+        'nyan: dashboard with Laffy and a rainbow trail; -ReducedMotion / -NoColor supported.'
         'accounts -Operation capacity -Provider claude -Slot 1 -CapacityProfile claude-pro -WeeklyCapacity 1 -FiveHourCapacity 0.1 (supply calibrated values). '
-        'hotpl8 [watch|setup|add|status|refresh|tick|doctor|version|init|enroll|codex]'
+        'hotpl8 [watch|setup|add|renew|status|refresh|tick|doctor|version|init|enroll|codex]'
         'setup: connect your first account; add: connect another account. Native sign-in only when needed.'
         'setup/add -AsJson: durable agent onboarding. See docs/onboarding.md.'
+        'renew [-All | -Slot N] [-Interactive]: renew Claude sign-ins due within 7 days. Check the active account in Claude Code before using /login.'
         'watch: cached dashboard; Space freezes the view only.'
         'refresh: collect quotas without switching, warming, or recovery prompts.'
         'tick: collect and apply actions enabled by policy; monitor mode prevents actions.'
         'status -AsJson: local cached snapshot (may contain private labels).'
+        'resets [-AsJson] shows banked resets. Codex detection and redemption are experimental.'
+        'resets -Slot ID -Redeem REFERENCE -Yes spends one banked Codex reset.'
+        'resets -Provider claude -OpenUsage: open settings. Record a count with resets -Provider claude -Slot 1 -Kind fable -SetCount 2 [-ExpiresAt ISO_TIMESTAMP].'
         'doctor -AsJson: redacted offline diagnostics; no login or quota calls.'
         'init: create the default policy if none exists: automatic switching and continue on, warming off.'
         'enroll -Slot main -AccountHome PATH: enroll an already signed-in native Codex home.'
@@ -169,6 +227,15 @@ try {
             'Use hotpl8 setup -Interactive for guided enrollment, or setup -AsJson for an agent.'
             'No account paths or slot numbers are needed. See docs/onboarding.md.'
         }
+        exit 0
+    }
+    if($Command -eq 'renew'){
+        if($PSBoundParameters.ContainsKey('Slot') -and $Slot -cnotmatch '^[1-9][0-9]{0,3}$'){throw 'Use a Claude slot number, for example hotpl8 renew -Slot 2.'}
+        if($All -and $Slot){throw 'Use -All or -Slot, not both.'}
+        if([Console]::IsInputRedirected -and -not $Interactive){'Run hotpl8 renew in a terminal. With redirected input, use -Interactive only if you can complete a browser sign-in. Agents use onboarding with renew and candidateId (docs/agent-api.md).';exit 0}
+        . (Join-Path $PSScriptRoot 'src/onboarding-native.ps1')
+        . (Join-Path $PSScriptRoot 'src/onboarding-ui.ps1')
+        Show-Hotpl8Renewal $StateDirectory -All:$All -Slot $Slot
         exit 0
     }
     if($Command -eq 'capabilities'){

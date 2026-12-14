@@ -106,20 +106,62 @@ try{
         Complete-Hotpl8OnboardingAccount $d $second
         Assert ($second.phase -eq 'already_connected' -and $second.result.alreadyPresent) 'duplicate must not be announced as a new account'
     }
-    Check 'signing in again to an enrolled Claude account that needed sign-in reconnects it' {
+    Check 'signing in again to an enrolled Claude account that needed sign-in, or renewing one, reconnects it and reads its new end' {
         # The observe-only refresh is a separate process; supply its fresh snapshot instead.
         function Invoke-Hotpl8Process {[pscustomobject]@{exitCode=0;output=''}}
-        foreach($case in @(@{status='relogin_required';phase='ready';reconnected=$true},@{status='ok';phase='already_connected';reconnected=$false})){
-            $d=Join-Path $lab ('reconnect-'+$case.status);$op=Operation $d (Join-Path $lab 'unused')
+        foreach($case in @(@{status='relogin_required';phase='ready';reconnected=$true},@{status='ok';phase='already_connected';reconnected=$false},@{status='ok';phase='ready';reconnected=$true;renew=$true})){
+            $d=Join-Path $lab ('reconnect-'+$case.status+$(if($case.renew){'-renew'}));$op=Operation $d (Join-Path $lab 'unused')
             $policy=Read-Hotpl8Json (Join-Path $d 'policy.json');$policy.prefer=@('1')
             Write-Hotpl8Text (Join-Path $d 'policy.json') ($policy|ConvertTo-Json -Depth 20)
-            Write-Hotpl8Text (Join-Path $d 'status.json') (@{slots=@(@{slot='1';status='ok';observedAt=[datetimeoffset]::UtcNow.ToString('o')})}|ConvertTo-Json -Depth 8)
-            $op.provider='claude';$op.newAccount=$true
+            Write-Hotpl8Text (Join-Path $d 'status.json') (@{slots=@(@{slot='1';status='ok';observedAt=[datetimeoffset]::UtcNow.ToString('o');signInEndsAt='2027-01-12T12:00:00Z'})}|ConvertTo-Json -Depth 8)
+            # A renewal is no addition; it asked to sign in again to an account that is fine.
+            $op|Add-Member NoteProperty renewId 'claude-1'
+            $op.provider='claude';$op.newAccount=-not $case.renew;$op|Add-Member NoteProperty renew ([bool]$case.renew) -Force
             $op|Add-Member NoteProperty candidates @([pscustomobject]@{id='claude-1';provider='claude';label='Claude account 1';home='';slot='1';enrolled=$true;status=$case.status}) -Force
             $op.selected=[pscustomobject]@{id='claude-1';provider='claude';label='Claude account 1';home='';slot='1';enrolled=$false;status='ok'}
             Complete-Hotpl8OnboardingAccount $d $op
             Assert ($op.phase -eq $case.phase -and $op.result.reconnected -eq $case.reconnected -and $op.result.alreadyPresent -ne $case.reconnected) ($case.status+' finished as '+$op.phase)
+            if($op.phase -eq 'ready'){Assert (([datetimeoffset]$op.result.signInEndsAt).ToUnixTimeSeconds() -eq ([datetimeoffset]'2027-01-12T12:00:00Z').ToUnixTimeSeconds()) ('sign-in end: '+$op.result.signInEndsAt)}
         }
+    }
+    Check 'renew checks the selected account before capture and cannot enroll another account' {
+        $d=Join-Path $lab 'renew-identity';$op=Operation $d (Join-Path $lab 'unused')
+        $op.provider='claude';$op|Add-Member NoteProperty renew $true
+        $op|Add-Member NoteProperty renewId 'claude-2'
+        $op.selected.slot='2';$op.selected.provider='claude'
+        $policy=Read-Hotpl8Json (Join-Path $d 'policy.json');$policy.prefer=@('1','2')
+        Write-Hotpl8Text (Join-Path $d 'policy.json') ($policy|ConvertTo-Json -Depth 20)
+        $script:inventory=@{schemaVersion=1;activeAccountNumber=1;accounts=@(
+            @{number=1;email='first@example.invalid';organizationUuid='org'},
+            @{number=2;email='second@example.invalid';organizationUuid='org'},
+            @{number=3;email='parked@example.invalid';organizationUuid='org'})}
+        function Get-Hotpl8ClaudeExecutable {'fixture'}
+        function Resolve-CswapExecutable {'fixture'}
+        function Get-CswapReadTimeoutMs {1000}
+        function Invoke-Hotpl8Process {[pscustomobject]@{exitCode=0;output=($script:inventory|ConvertTo-Json -Depth 5)}}
+        $script:captures=0
+        function Invoke-Hotpl8NativeCapture($Executable,$Arguments){
+            if($Arguments[0] -eq 'add'){$script:captures++;return [pscustomobject]@{exitCode=0}}
+            [pscustomobject]@{exitCode=0;output=($script:identity|ConvertTo-Json)}
+        }
+        foreach($case in @(
+            @{email='first';org='org';active=1},@{email='unknown';org='org';active=1},
+            @{email='second';org='other';active=1},@{email='second';org='org';active=2},
+            @{email='parked';org='org';active=1;slot='3'})){
+            $op.renewId=if($case.slot){'claude-'+$case.slot}else{'claude-2'}
+            $op.phase='awaiting_sign_in';$op.handoff=@{url='fixture'}
+            $script:identity=@{loggedIn=$true;authMethod='claude.ai';email=($case.email+'@example.invalid');orgId=$case.org}
+            $script:inventory.activeAccountNumber=$case.active
+            $result=Add-Hotpl8NativeClaudeAccount $d $op
+            Assert (-not $result -and $op.phase -eq 'failed' -and -not $op.handoff -and $script:captures -eq 0) 'wrong account reached capture'
+        }
+        $op.renewId='claude-2';$op.phase='awaiting_sign_in'
+        $script:identity.email='second@example.invalid'
+        $selected=Add-Hotpl8NativeClaudeAccount $d $op
+        Assert ($selected.slot -eq '2' -and $script:captures -eq 1) 'matching identity did not renew'
+        $op.selected.slot='3'
+        Complete-Hotpl8OnboardingAccount $d $op
+        Assert ($op.phase -eq 'failed' -and -not $op.result -and ((Read-Hotpl8Json (Join-Path $d 'policy.json')).prefer -join ',') -eq '1,2') 'renew enrolled a different account'
     }
     Check 'uncertain peer identity preserves candidate without adding capacity' {
         $h=Fixture peer @{} -Authenticated;$d=Join-Path $lab pending-state;$op=Operation $d $h
@@ -148,6 +190,32 @@ try{
     Check 'complete Claude fallback URL is available across pipe chunks before native login exits' {
         $r=ClaudeLogin claude
         Assert ($r.selected -and $r.operation.handoff.url -eq 'https://claude.com/cai/oauth/authorize?fixture=1' -and $r.operation.handoff.kind -eq 'paste_code')
+    }
+    Check 'the link Claude hands BROWSER reaches the handoff as localUrl, and the shim is gone afterwards' {
+        $r=ClaudeLogin claude-local
+        $handoff=Get-Content (Join-Path $r.home 'fixture-handoff-1') -Raw|ConvertFrom-Json
+        Assert ($handoff.localUrl -ceq 'https://claude.com/cai/oauth/authorize?fixture=1&redirect_uri=http%3A%2F%2Flocalhost%3A54541%2Fcallback&state=s') ('localUrl: '+$handoff.localUrl)
+        Assert ($handoff.url -ceq 'https://claude.com/cai/oauth/authorize?fixture=1' -and $handoff.kind -eq 'paste_code') 'the paste link must stay'
+        Assert ((Get-Content (Join-Path $r.home 'fixture-message-1') -Raw) -like '*finishes by itself*') 'the wait still asks for a code'
+        Assert (-not @(Get-ChildItem -LiteralPath $r.home -Filter 'hotpl8-sign-in*').Count -and -not (Test-Path (Join-Path $r.home 'sign-in.link'))) 'the shim or its link was left behind'
+    }
+    Check 'without a link from BROWSER the paste link is handed over alone' {
+        $r=ClaudeLogin claude-no-browser @{browser='none'}
+        $handoff=Get-Content (Join-Path $r.home 'fixture-handoff-1') -Raw|ConvertFrom-Json
+        Assert ($r.selected -and $handoff.url -ceq 'https://claude.com/cai/oauth/authorize?fixture=1' -and -not $handoff.localUrl)
+        Assert ((Get-Content (Join-Path $r.home 'fixture-message-1') -Raw) -like '*paste the code*') 'the paste instruction is missing'
+    }
+    Check 'a recorded link is taken only when it returns to localhost' {
+        $p=Join-Path $lab 'links.txt'
+        foreach($case in @(
+            @{text='"https://claude.com/cai/oauth/authorize?a=1&redirect_uri=http%3A%2F%2Flocalhost%3A1234%2Fcallback"';ok=$true},
+            @{text='https://claude.ai/oauth/authorize?redirect_uri=http://localhost:99/callback&x=1';ok=$true},
+            @{text='https://claude.com/cai/oauth/authorize?redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback';ok=$false},
+            @{text='https://evil.example/oauth?redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcallback';ok=$false},
+            @{text='https://claude.com/x?redirect_uri=http%3A%2F%2Flocalhost.evil.example%3A1%2Fcallback';ok=$false})){
+            [IO.File]::WriteAllText($p,$case.text+"`r`n")
+            Assert ([bool](Read-Hotpl8SignInLink $p) -eq $case.ok) ($case.text+' read wrongly')
+        }
     }
     Check 'a pasted Claude code reaches the waiting native login through its open input once' {
         $r=ClaudeLogin claude-paste @{paste='accept'}

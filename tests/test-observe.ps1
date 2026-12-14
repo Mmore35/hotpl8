@@ -34,6 +34,7 @@ public class ObserveFake {
   }
   var surface = args.Length > 0 ? args[0] : "";
   if (surface == "collect") return Collect(here, config, args);
+  if (surface == "nyan" && !string.Join(" ", args).Contains("--size 48x24 --at 1 --ansi")) return 4;
   string now = "", root = "", state = "", v;
   var json = surface == "tray";
   for (var i = 1; i < args.Length; i++) {
@@ -134,6 +135,14 @@ try{
         Assert ($result.exitCode -eq 10 -and $result.summary.verdict -eq 'FAIL' -and @($result.summary.reasons) -contains '2 of 2 checks not met') ($result.output+$result.errors)
         Assert ([IO.File]::ReadAllText((Join-Path $result.report 'report.md')).Contains('**no**')) 'report.md marks the unmet checks'
     }
+    Check 'an extra nyan capture runs the animated dashboard at the requested size and time' {
+        $null=New-Side candidate @{say='new words'} -Source;$null=New-Side baseline @{say='old words'}
+        $plan=@{claim='A compact nyan frame changes'
+            captures=@(@{id='compact';surface='nyan';size='48x24';mode='ansi';at=1})
+            checks=@(@{step='start';capture='compact';text='nyan: new words';candidate=$true;baseline=$false})}
+        $result=Invoke-Observe $plan 'nyan'
+        Assert ($result.exitCode -eq 0 -and $result.summary.verdict -eq 'PASS') ($result.output+$result.errors)
+    }
     Check 'a check measures the change, so a baseline that already shows it fails' {
         $null=New-Side candidate @{say='new words'} -Source;$null=New-Side baseline @{say='new words'}
         $result=Invoke-Observe $visible 'already'
@@ -193,7 +202,8 @@ try{
     }
     Check 'an unusable scenario is refused before anything is judged' {
         $null=New-Side candidate @{say='same'} -Source;$null=New-Side baseline @{say='same'}
-        $plans=@(@{change='none';reason='x'},@{claim='no checks'},@{claim='x';change='none'},@{claim='x';change='sideways';reason='x'},
+        $plans=@(@{claim='missing size';change='none';reason='x';captures=@(@{id='compact';surface='nyan'})},
+            @{change='none';reason='x'},@{claim='no checks'},@{claim='x';change='none'},@{claim='x';change='sideways';reason='x'},
             @{claim='x';checks=@(@{step='later';capture='status';text='x';candidate=$true;baseline=$false})},
             @{claim='x';checks=@(@{step='start';capture='nowhere';text='x';candidate=$true;baseline=$false})},
             @{claim='x';checks=@(@{step='start';capture='status';text='x';candidate=$true})},
