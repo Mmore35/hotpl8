@@ -266,7 +266,7 @@ pub fn format_explanation(snapshot: &V, now: Dto, with_overview: bool) -> R<Vec<
             };
             lines.push(format!("{provider} {scope} preview only: {answer}. Claude uses the machine login."));
             for row in preview.g("accounts")?.each() {
-                lines.push(cat!("  slot ", row.g("slot")?, ": ", row.g("reason")?));
+                lines.push(cat!("  slot ", row.g("slot")?, ": ", row.g("reason")?.s()?.replace('_', " ")));
             }
         }
     }

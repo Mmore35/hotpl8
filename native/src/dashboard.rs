@@ -279,7 +279,8 @@ impl Quota {
         if self.allowance != Allowance::Absent {
             spans.push(Span::new(format!("  {FABLE} {}", self.allowance.label()), Tone::Lavender));
         }
-        spans.push(Span::new(format!("   {}", self.reset), Tone::Muted));
+        let gap = if self.size < 12 && self.allowance != Allowance::Absent { " " } else { "   " };
+        spans.push(Span::new(format!("{gap}{}", self.reset), Tone::Muted));
         spans
     }
 }
@@ -624,7 +625,7 @@ fn providers(status: &V, policy: &V) -> R<Vec<Provider>> {
 
 /// One reading of a window, as the snapshot holds it.
 struct Reading<'a> {
-    allowance: Allowance,
+    weekly_allowance: Allowance,
     label: &'a str,
     used: &'a V,
     reset: &'a V,
@@ -679,7 +680,7 @@ impl Pass<'_> {
         let underline = !self.plain && self.width >= 60 && fresh.is_some();
         let scope_glide = if self.motion && reading.label == "7d" {
             let key = format!("scope|{}|{FABLE}", reading.key);
-            if let Some(balance) = reading.allowance.left().filter(|_| underline) {
+            if let Some(balance) = reading.weekly_allowance.left().filter(|_| underline) {
                 self.tweens.anchor(&key, balance, self.seconds)
             } else {
                 self.tweens.forget(&key);
@@ -688,18 +689,27 @@ impl Pass<'_> {
         } else {
             None
         };
-        let narrow = reading.allowance != Allowance::Absent && self.width < 60;
+        // Budget both bars together. At 48 columns the frame takes two cells,
+        // the label and weekly percent take 14, and "  Fable 100%   awaiting read"
+        // takes 28. Reclaim two spaces before the reset when the track shrinks.
+        let size = if self.width >= 80 {
+            20
+        } else if reading.weekly_allowance != Allowance::Absent && self.width < 56 {
+            (self.width - 42).min(11)
+        } else {
+            12
+        };
         let quota = Quota {
-            allowance: reading.allowance,
+            allowance: if reading.label == "7d" { reading.weekly_allowance } else { Allowance::Absent },
             underline,
             scope_glide,
             label: reading.label.to_string(),
-            size: if self.width >= 80 { 20 } else if narrow { 8 } else { 12 },
+            size,
             left,
             low: fresh.is_some_and(|left| left < 10.0),
             health: fresh.map_or(Tone::Muted, budget_tone),
             percent: left.map_or_else(|| "   ?".to_string(), |left| format!("{}%", right(&crate::num::double_whole(left), 3))),
-            reset: if narrow { reset.strip_prefix("reset ").unwrap_or(&reset).to_string() } else { reset },
+            reset,
             motion: self.motion,
             glide,
         };
@@ -871,8 +881,7 @@ impl Pass<'_> {
                 if label == "5h" && slot.g("limit5h")?.eq_s("none")? {
                     continue;
                 }
-                let allowance = if label == "7d" { fable } else { Allowance::Absent };
-                out.push(self.quota(Reading { label, allowance, used: &slot.g(used)?, reset: &slot.g(reset)?, observed: &observed, unix: false, unconfirmed: false, stale: is_stale, key })?);
+                out.push(self.quota(Reading { label, weekly_allowance: fable, used: &slot.g(used)?, reset: &slot.g(reset)?, observed: &observed, unix: false, unconfirmed: false, stale: is_stale, key })?);
             }
             if compact {
                 continue;
@@ -1002,7 +1011,7 @@ impl Pass<'_> {
                     };
                     let key = cat!(provider.id, "|", id, "|", &**bucket_name, "|", &**minutes);
                     out.push(self.quota(Reading {
-                        allowance: Allowance::Absent,
+                        weekly_allowance: Allowance::Absent,
                         label: &label,
                         used: &window.g("usedPercent")?,
                         reset: &window.g("resetsAt")?,
@@ -1361,6 +1370,29 @@ pub mod tests {
 
     fn drawn(view: &View) -> Frame {
         drawn_under(POLICY, view)
+    }
+
+    #[test]
+    fn narrow_fable_rows_align_and_keep_the_weekly_reset_readable() {
+        let now = noon();
+        let policy = parse(POLICY, "").ok().unwrap();
+        let status = parse(STATUS, "").ok().unwrap();
+        let first = status.g("slots").ok().unwrap().arr()[0].clone();
+        let scope = obj! {"name" => FABLE, "pct" => 0, "resetsAt" => "2026-09-13T12:00:00Z"};
+        first.add_member("scoped", vec![scope.clone()].into(), false).ok().unwrap();
+        let draw = |width| rows(&frame(&status, &policy, now, &view(width, 24), &mut Tweens::default()).ok().unwrap());
+        first.set("reset7d", "2026-09-12T11:59:50Z".into()).ok().unwrap();
+        for width in 48..=60 {
+            let lines = draw(width);
+            let five = lines.iter().find(|s| s.trim_start().starts_with("5h ")).unwrap();
+            let week = lines.iter().find(|s| s.contains("Fable ")).unwrap();
+            assert!(week.contains("Fable 100%") && week.ends_with("awaiting read"), "{width}: {week}");
+            let column = |s: &str| cells(s.split_once('%').unwrap().0);
+            assert_eq!(column(five), column(week), "{five}\n{week}");
+        }
+        first.set("reset7d", V::Null).ok().unwrap();
+        scope.set("resetsAt", now.o().into()).ok().unwrap();
+        assert!(draw(48).iter().any(|s| s.contains("Fable ? reset ?")));
     }
 
     #[test]

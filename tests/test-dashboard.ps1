@@ -69,6 +69,8 @@ try{
             $late=(Invoke-Hotpl8NativeProcess $reader $query).output|ConvertFrom-Json
             Assert ($late.scopePreviews.claude.Fable.reason -eq 'stale' -and $null -eq $late.scopePreviews.claude.Fable.slot)
         }
+        $plain=Invoke-Hotpl8NativeProcess $reader @('explain','--root',$root,'--state',$state,'--now',$fixture.now.ToString('o'))
+        Assert ($plain.exitCode -eq 0 -and $plain.output.Contains('slot 1: scope exhausted')) $plain.output
         Assert ((Get-FileHash -LiteralPath (Join-Path $state 'status.json')).Hash -eq $before.Hash)
     }
     Check 'the frame a terminal is sent is the frame that is printed, in colours the decoder reads' {

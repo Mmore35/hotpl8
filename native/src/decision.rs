@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 /// The length of a short window: five hours for every provider that has one.
 const SHORT_WINDOW_MINUTES: f64 = 300.0;
 
-/// `Sort-Object reserve,degraded,rankKey,preference,id`
+/// `Sort-Object reserve,degraded,scopeRank,rankKey,preference,id`
 fn rank_order(a: &V, b: &V) -> R<Ordering> {
     for name in ["reserve", "degraded", "scopeRank", "rankKey", "preference"] {
         let order = order_keys(&a.g(name)?, &b.g(name)?)?;
