@@ -1,5 +1,5 @@
 // Opt-in Codex binary adapter. Tokens exist only in private pipes and memory.
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { readFileSync, watch } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -75,15 +75,22 @@ export function validateArgs(args, exec = false) {
     ? ['--ephemeral', '--skip-git-repo-check', '--json', '--color', '--sandbox', '-s', '--model', '-m', '--output-schema', '--output-last-message', '-o', '--image', '-i', '--thread-source', '-']
     : ['--stdio']);
   const valued = new Set(['--color', '--sandbox', '-s', '--model', '-m', '--output-schema', '--output-last-message', '-o', '--image', '-i', '--thread-source']);
-  let model;
+  let model, helperSource, emptyTableAt;
+  const featureArgs = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '-c' || arg === '--config') {
       const value = args[++i];
       // T3 starts app-server with how long an idle thread stays loaded; it names no account or home.
       const unloadDelay = !exec && /^thread_unload_delay_secs=\d+$/.test(value || '');
-      // A helper run also replaces the MCP server table on one line, to turn each server off.
-      const helper = exec && (featureOff.test(value || '') || /^mcp_servers=\{[^\r\n]*\}$/.test(value || ''));
+      // The helper has no exposed MCP servers. Never accept an arbitrary server table.
+      if (exec && value === 'mcp_servers={}') {
+        if (emptyTableAt !== undefined) throw error('routing_argument_rejected');
+        emptyTableAt = i - 1;
+        continue;
+      }
+      const helper = exec && featureOff.test(value || '');
+      if (helper) featureArgs.push(arg, value);
       if (!value || (!unloadDelay && !helper && !/^(model_reasoning_effort|model_reasoning_summary|service_tier|mcp_servers\.[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+)=/.test(value))) throw error('routing_argument_rejected');
       continue;
     }
@@ -94,10 +101,15 @@ export function validateArgs(args, exec = false) {
       if (arg === '--model' || arg === '-m') model = value;
       if ((arg === '-s' || arg === '--sandbox') && value !== 'read-only') throw error('routing_argument_rejected');
       // T3 names which of its helpers is running (`thread_title`, `commit_message`, ...).
-      if (arg === '--thread-source' && !/^[a-z_]+$/.test(value)) throw error('routing_argument_rejected');
+      if (arg === '--thread-source') {
+        if (helperSource || !/^[a-z_]+$/.test(value)) throw error('routing_argument_rejected');
+        helperSource = value;
+      }
     }
   }
-  return { model };
+  if (helperSource && args.some(arg => arg.startsWith('mcp_servers.'))) throw error('routing_argument_rejected');
+  if (!helperSource && emptyTableAt !== undefined) throw error('routing_argument_rejected');
+  return { model, helperSource, featureArgs, emptyTableAt };
 }
 
 export function readLines(stream, onMessage, onFailure, onEnd = () => {}) {
@@ -522,23 +534,36 @@ export class CodexBridge {
   }
 }
 
-// `run` is `spawn`; the suite passes its own to see a launch without a native Codex.
-export async function main(config, args, run = spawn) {
-  const broker = createBroker(config);
-  // Before a helper run T3 lists the MCP servers it will turn off, as
-  // `[--config features.<name>=false]... mcp list --json`. Those leading flags go with no other verb.
+// T3 lists tools before choosing a model. Helpers expose none. Discover which
+// servers must be disabled only after routing, on the exact home used by exec.
+// An empty table alone does not disable servers inherited from config.toml.
+function disableHelperServers(program, features, env, list) {
+  try {
+    const rows = JSON.parse(list(program, [...features, 'mcp', 'list', '--json'], {
+      env, windowsHide: true, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore']
+    }));
+    if (!Array.isArray(rows)) throw error('routing_mcp_list_failed');
+    return rows.flatMap(row => {
+      if (typeof row?.name !== 'string' || !/^[A-Za-z0-9_-]+$/.test(row.name)) throw error('routing_mcp_list_failed');
+      return ['-c', `mcp_servers.${row.name}.enabled=false`];
+    });
+  } catch {
+    // Never include server configuration or a child's captured output in errors.
+    throw error('routing_mcp_list_failed');
+  }
+}
+
+export async function main(config, args, { run = spawn, list = execFileSync, broker = createBroker(config), output = process.stdout } = {}) {
   let lead = 0;
   while ((args[lead] === '-c' || args[lead] === '--config') && featureOff.test(args[lead + 1] || '')) lead += 2;
   const verb = args[lead];
   if (verb === 'mcp') {
-    const rest = args.slice(lead + 1);
-    if (rest[0] !== 'list' || rest.length > 2 || (rest.length === 2 && rest[1] !== '--json')) throw error('routing_argument_rejected');
+    const features = args.slice(0, lead);
+    if (args.length !== lead + 3 || args[lead + 1] !== 'list' || args[lead + 2] !== '--json' ||
+        !['connectors', 'plugins', 'apps'].every(key => features.includes(`features.${key}=false`))) throw error('routing_argument_rejected');
     assertEnvironment(process.env);
     assertSharedHome(config.sharedHome, process.env.CODEX_HOME);
-    // Listing needs no sign-in, so no account is chosen: it reads T3's shared home, as app-server does.
-    const child = run(config.codex, [...args.slice(0, lead), '-c', 'cli_auth_credentials_store="ephemeral"', ...args.slice(lead)],
-      { env: { ...process.env, CODEX_HOME: config.sharedHome }, stdio: 'inherit', windowsHide: true });
-    await new Promise((done, fail) => { child.on('error', fail); child.on('exit', code => { process.exitCode = code ?? 1; done(); }); });
+    output.write('[]\n');
     return;
   }
   if (lead) throw error('routing_argument_rejected');
@@ -551,9 +576,14 @@ export async function main(config, args, run = spawn) {
   assertEnvironment(process.env);
   assertSharedHome(config.sharedHome, process.env.CODEX_HOME);
   if (verb === 'exec') {
-    validateArgs(args.slice(1), true);
+    const options = args.slice(1);
+    const { helperSource, featureArgs, emptyTableAt } = validateArgs(options, true);
+    // A later empty table would undo the per-server overrides in the native CLI.
+    if (emptyTableAt !== undefined) options.splice(emptyTableAt, 2);
     const route = await broker({ operation: 'exec', cwd: process.cwd() });
-    const child = run(config.codex, args, { env: { ...process.env, CODEX_HOME: route.home, HOTPL8_SLOT: route.slot }, stdio: 'inherit', windowsHide: true });
+    const env = { ...process.env, CODEX_HOME: route.home, HOTPL8_SLOT: route.slot };
+    const disabled = helperSource ? disableHelperServers(config.codex, featureArgs, env, list) : [];
+    const child = run(config.codex, [verb, ...disabled, ...options], { env, stdio: 'inherit', windowsHide: true });
     await new Promise((done, fail) => { child.on('error', fail); child.on('exit', code => { process.exitCode = code ?? 1; done(); }); });
     return;
   }

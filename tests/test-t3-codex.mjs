@@ -327,14 +327,14 @@ test('T3 app-server launch with its idle thread unload delay is accepted', () =>
 // the MCP servers it will turn off, then runs `exec`. These are its exact argument shapes.
 const titleFeaturesOff = ['--config', 'features.connectors=false', '--config', 'features.plugins=false', '--config', 'features.apps=false'];
 test("T3's chat-title helper arguments are accepted on exec", () => {
-  const args = ['--config', 'mcp_servers={"fixture-server"={enabled=false}}', ...titleFeaturesOff, '--config', 'mcp_servers.fixture-server.enabled=false',
+  const args = ['--config', 'mcp_servers={}', ...titleFeaturesOff,
     '--ephemeral', '--thread-source', 'thread_title', '--skip-git-repo-check', '-s', 'read-only', '--model', 'fixture-model',
     '--config', 'model_reasoning_effort="low"', '--config', 'features.codex_hooks=false', '--config', 'features.hooks=false',
     '--config', 'service_tier="fast"', '--output-schema', 'C:/fixture/schema.json', '--output-last-message', 'C:/fixture/out.txt', '--image', 'C:/fixture/a.png', '-'];
   assert.equal(validateArgs(args, true).model, 'fixture-model');
   // Only turning those features off passes, only on exec, and nothing rides along on the line.
   for (const value of ['features.connectors=true', 'features.apps="false"', 'features.fixture_feature=false', 'features.hooks=false\nmodel_provider="other"',
-    'mcp_servers={"a"={enabled=false}}\nmodel_provider="other"', 'mcp_servers="fixture"']) {
+    'mcp_servers={"a"={enabled=false}}\nmodel_provider="other"', 'mcp_servers="fixture"', 'mcp_servers={"x"={command="other"}}']) {
     assert.throws(() => validateArgs(['--config', value, '-'], true), /routing_argument_rejected/, value);
   }
   assert.throws(() => validateArgs(['--config', 'features.connectors=false']), /routing_argument_rejected/);
@@ -342,34 +342,53 @@ test("T3's chat-title helper arguments are accepted on exec", () => {
     assert.throws(() => validateArgs([...source, '-'], true), /routing_argument_rejected/, source.join(' '));
   }
 });
-test("T3's MCP listing for a chat title runs native Codex on the shared home with no account chosen", async () => {
-  const launches = [];
-  const run = (command, args, options) => {
-    launches.push({ command, args, options });
-    const child = new EventEmitter(); setImmediate(() => child.emit('exit', 0)); return child;
+test('T3 helpers expose no tools and disable only servers in the routed exec home', async () => {
+  const config = { codex: 'fixture-codex', sharedHome: 'fixture/shared' };
+  const launches = [], listings = [], replies = [];
+  const deps = {
+    broker: async request => {
+      assert.equal(request.operation, 'exec');
+      return { home: 'fixture/account', slot: 'work' };
+    },
+    output: { write: text => replies.push(text) },
+    list: (command, args, options) => {
+      listings.push({ command, args, options });
+      return '[{"name":"account-only","enabled":true}]';
+    },
+    run: (command, args, options) => {
+      launches.push({ command, args, options });
+      const child = new EventEmitter(); setImmediate(() => child.emit('exit', 0)); return child;
+    }
   };
-  const config = { codex: 'fixture-codex', sharedHome: 'fixture/shared', stateDirectory: 'fixture/state', powershell: 'fixture-powershell' };
   const blocked = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', 'CODEX_SQLITE_HOME', 'OPENAI_BASE_URL', 'CODEX_HOME'];
   const saved = Object.fromEntries(blocked.map(k => [k, process.env[k]])), exitCode = process.exitCode;
   for (const k of blocked) delete process.env[k];
   try {
-    await main(config, [...titleFeaturesOff, 'mcp', 'list', '--json'], run);
-    assert.equal(launches.length, 1);
-    assert.equal(launches[0].command, 'fixture-codex');
-    assert.deepEqual(launches[0].args, [...titleFeaturesOff, '-c', 'cli_auth_credentials_store="ephemeral"', 'mcp', 'list', '--json']);
-    assert.equal(launches[0].options.env.CODEX_HOME, 'fixture/shared');
-    assert.equal(launches[0].options.env.HOTPL8_SLOT, undefined);
-    assert.equal(process.exitCode, 0);
-    // Only listing, only after those features are turned off, and no flags before any other verb.
-    for (const args of [['mcp', 'add', 'fixture'], ['mcp', 'login', 'fixture'], ['mcp', 'list', '--json', 'extra'], ['mcp'],
-      ['--config', 'features.connectors=true', 'mcp', 'list'], ['--config', 'model_provider="other"', 'mcp', 'list'],
-      [...titleFeaturesOff], [...titleFeaturesOff, 'exec', '-'], [...titleFeaturesOff, 'app-server'], [...titleFeaturesOff, '--version']]) {
-      await assert.rejects(main(config, args, run), /routing_argument_rejected/, args.join(' '));
+    const probe = [...titleFeaturesOff, 'mcp', 'list', '--json'];
+    await main(config, probe, deps);
+    assert.deepEqual(replies, ['[]\n']);
+    assert.equal(listings.length, 0);
+    const helper = ['exec', ...titleFeaturesOff, '--thread-source', 'thread_title', '-'];
+    await main(config, ['exec', '-c', 'mcp_servers={}', ...helper.slice(1)], deps);
+    assert.deepEqual(listings[0].args, probe);
+    assert.equal(listings[0].options.env.CODEX_HOME, 'fixture/account');
+    assert.equal(launches[0].options.env, listings[0].options.env);
+    assert.equal(launches[0].options.env.HOTPL8_SLOT, 'work');
+    assert.deepEqual(launches[0].args, ['exec', '-c', 'mcp_servers.account-only.enabled=false', ...helper.slice(1)]);
+    await main(config, helper, { ...deps, list: () => '[]' });
+    assert.deepEqual(launches[1].args, helper);
+    for (const bad of ['not JSON', '{}', '[{"name":"wrong.key"}]', '[{}]']) {
+      await assert.rejects(main(config, helper, { ...deps, list: () => bad }), /routing_mcp_list_failed/);
     }
-    assert.equal(launches.length, 1);
+    for (const args of [['mcp', 'add', 'fixture'], ['mcp', 'login', 'fixture'], [...probe, 'extra'], ['mcp', 'list', '--json'],
+      ['--config', 'features.connectors=true', ...probe], ['--config', 'model_provider="other"', ...probe],
+      [...titleFeaturesOff], [...titleFeaturesOff, 'exec', '-'], [...titleFeaturesOff, 'app-server'], [...titleFeaturesOff, '--version'],
+      [...helper, '-c', 'mcp_servers.fixture.enabled=true']]) {
+      await assert.rejects(main(config, args, deps), /routing_argument_rejected/, args.join(' '));
+    }
     process.env.CODEX_HOME = 'fixture/another';
-    await assert.rejects(main(config, ['mcp', 'list', '--json'], run), /routing_home_conflict/);
-    assert.equal(launches.length, 1);
+    await assert.rejects(main(config, probe, deps), /routing_home_conflict/);
+    assert.equal(launches.length, 2);
   } finally {
     for (const k of blocked) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
     process.exitCode = exitCode;
