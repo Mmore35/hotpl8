@@ -244,7 +244,7 @@ try{
 public static class AutoClaude {
     public static int Main(string[] args) {
         if (string.Join(" ",args)=="auth status --json") {
-            System.Console.WriteLine("{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"email\":\"test@example.invalid\"}");
+            System.Console.WriteLine(System.Environment.GetEnvironmentVariable("HOTPL8_FIXTURE_LOGIN"));
             return 0;
         }
         System.Console.WriteLine(args.Length==0 ? "interactive" : string.Join("|",args));
@@ -263,7 +263,7 @@ public static class AutoClaude {
             $scriptBody=@'
 #!/bin/sh
 if [ "$*" = "auth status --json" ]; then
-    echo '{"loggedIn":true,"authMethod":"claude.ai","email":"test@example.invalid"}'
+    echo "$HOTPL8_FIXTURE_LOGIN"
     exit 0
 fi
 if [ "$#" -eq 0 ]; then echo interactive; else IFS='|'; echo "$*"; fi
@@ -273,8 +273,11 @@ exit 23
             & chmod 700 $fixture
         }
         $prior=$env:PATH
+        $priorLogin=$env:HOTPL8_FIXTURE_LOGIN
         try{
             $env:PATH=$dir+[IO.Path]::PathSeparator+$prior
+            $login=@{loggedIn=$true;authMethod='claude.ai';email='test@example.invalid';orgId='fixture'}
+            $env:HOTPL8_FIXTURE_LOGIN=$login|ConvertTo-Json -Compress
             Assert ((Get-Command claude -CommandType Application | Select-Object -First 1).Source -eq $fixture)
             $shell=(Get-Process -Id $PID).Path
             $key=Get-Hotpl8Hash ($dir+'|usage|'+(Get-Hotpl8Hash 'test@example.invalid'))
@@ -289,10 +292,16 @@ exit 23
             Assert ($r.exitCode -eq 23 -and $r.output.Trim() -eq '--|hello & goodbye') ($r.errors+$r.output)
             $r=Invoke-Hotpl8NativeProcess $shell $words
             Assert ($r.exitCode -eq 23 -and $r.output.Trim() -eq 'interactive') ($r.errors+$r.output)
+            foreach($conflict in @(@{apiProvider='other'},@{storedClaudeAiLogin=$false},@{storedLoginOrganizationUuid='other'})){
+                $env:HOTPL8_FIXTURE_LOGIN=($login+$conflict)|ConvertTo-Json -Compress
+                $r=Invoke-Hotpl8NativeProcess $shell ($words+@('private prompt'))
+                Assert ($r.exitCode -eq 1 -and $r.errors -match 'signed-in Claude subscription' -and -not $r.output) ($r.errors+$r.output)
+            }
+            $env:HOTPL8_FIXTURE_LOGIN=($login+@{apiProvider='firstParty';storedClaudeAiLogin=$true;storedLoginOrganizationUuid='fixture'})|ConvertTo-Json -Compress
             $snapshot.slots[0].streamKey='changed';WriteFixture
             $r=Invoke-Hotpl8NativeProcess $shell $words
             Assert ($r.exitCode -eq 1 -and $r.errors -match 'claude_binding_changed') $r.errors
-        }finally{$env:PATH=$prior}
+        }finally{$env:PATH=$prior;$env:HOTPL8_FIXTURE_LOGIN=$priorLogin}
     }
     Check 'same dispatcher rereads policy and missing cache produces explicit error' {
         SaveFixture;Assert (Request readiness @{provider='codex'}).data.eligible

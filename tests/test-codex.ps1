@@ -253,8 +253,10 @@ try {
         $l=Launch @('test the build & report') 'auto'
         Assert ($l.exitCode -eq 7) $l.errors
         Assert ($l.record.home -eq $homeA -and $l.record.slot -eq 'a' -and ($l.record.args -join '|') -eq '--|test the build & report')
-        $l=Launch @('exec') 'auto'
-        Assert ($l.exitCode -eq 7 -and ($l.record.args -join '|') -eq '--|exec') $l.errors
+        foreach($prompt in @('exec','debug','resume')){
+            $l=Launch @($prompt) 'auto'
+            Assert ($l.exitCode -eq 7 -and ($l.record.args -join '|') -eq ('--|'+$prompt)) $l.errors
+        }
         $l=Launch @('-Slot','a') 'auto'
         Assert ($l.exitCode -ne 0 -and -not $l.record)
     }

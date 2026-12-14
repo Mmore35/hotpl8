@@ -84,7 +84,7 @@ hotpl8 auto -DryRun -AsJson
 hotpl8 auto -DryRun -AsJson -ExcludeProvider claude
 ```
 
-Each configured provider nominates its selected account under existing policy, including freshness, holds and margins. Claude participates only when the selected account is already active. Auto compares work accounts before reserves, normal before critical, then higher estimated available percentage. Ties go to the first provider ID in alphabetical order.
+Each configured provider nominates an account under existing policy, including freshness, holds and margins. Claude participates only when the selected account is already active. A new Codex session has no previous account, so an active selection hold rules out Codex. Auto compares work accounts before reserves, normal before critical, then higher estimated available percentage. Ties go to the first provider ID in alphabetical order.
 
 The percentage applies the dashboard's **Available now** calculation to the selected account alone. Weekly and model limits can cap the current window. Equal percentages across providers can represent different amounts of work. A recommendation reserves no quota.
 

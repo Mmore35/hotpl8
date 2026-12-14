@@ -120,8 +120,15 @@ try {
         $read=Invoke-Hotpl8Process $claude @('auth','status','--json')
         if($read.exitCode -ne 0){throw 'Could not verify the native Claude sign-in.'}
         try{$login=ConvertFrom-Hotpl8Json $read.output}catch{throw 'Could not read the native Claude sign-in.'}
-        if($login.loggedIn -isnot [bool] -or -not $login.loggedIn -or $login.authMethod -ne 'claude.ai' -or
-            $login.email -isnot [string] -or -not $login.email){
+        # Older CLIs omit stored-login details. Never ignore contradictory details.
+        $fields=$login.PSObject.Properties.Name
+        if($login -is [array] -or $login.loggedIn -isnot [bool] -or -not $login.loggedIn -or
+            $login.authMethod -isnot [string] -or $login.authMethod -ne 'claude.ai' -or
+            $login.email -isnot [string] -or -not $login.email -or
+            ('apiProvider' -in $fields -and ($login.apiProvider -isnot [string] -or $login.apiProvider -ne 'firstParty')) -or
+            ('storedClaudeAiLogin' -in $fields -and ($login.storedClaudeAiLogin -isnot [bool] -or -not $login.storedClaudeAiLogin)) -or
+            ('storedLoginOrganizationUuid' -in $fields -and ($login.orgId -isnot [string] -or -not $login.orgId -or
+                $login.storedLoginOrganizationUuid -isnot [string] -or $login.storedLoginOrganizationUuid -ne $login.orgId))){
             throw 'Auto requires a signed-in Claude subscription.'
         }
         $expected=@{provider=$route.provider;slot=$route.slot;identity=(Get-Hotpl8Hash $login.email)

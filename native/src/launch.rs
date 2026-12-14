@@ -394,12 +394,16 @@ pub fn started(arguments: &[OsString]) -> Result<i32, String> {
     // Looked for once, and not at all by a launch that is refused before its home is read.
     let program = std::cell::OnceCell::new();
     let found = || program.get_or_init(|| Search::here().program(started.codex.as_deref()));
-    let prepared = prepared(&Launch {
+    // Auto supplies at most one literal prompt. Keep it out of the checks for
+    // native commands such as "resume" and "debug", even when the text matches.
+    let literal = !started.expected_slot.is_empty()
+        && matches!(started.words.as_slice(), [separator, prompt] if separator == "--" && !prompt.starts_with('-'));
+    let mut prepared = prepared(&Launch {
         directory: &directory,
         provider: &started.provider,
         slot: &started.slot,
         model: &started.model,
-        words: &started.words,
+        words: if literal { &[] } else { &started.words },
         working: &working,
         conflict: &|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()),
         program: &|| found().clone(),
@@ -409,6 +413,9 @@ pub fn started(arguments: &[OsString]) -> Result<i32, String> {
     .map_err(said)?;
     if !started.expected_slot.is_empty() && prepared.slot != started.expected_slot {
         return Err("Codex selection changed since Auto chose this account. Run hotpl8 auto again.".to_string());
+    }
+    if literal {
+        prepared.words.extend(started.words);
     }
     run(&prepared, &working)
 }

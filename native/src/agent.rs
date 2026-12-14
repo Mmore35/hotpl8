@@ -235,7 +235,7 @@ fn confirmed(choice: &V, rows: &[Row]) -> R<bool> {
 
 /// Get-Hotpl8NativeAgentReadiness: one family's accounts as the view of its provider holds
 /// them, `directory` the provider's own and `control` the installation's.
-fn native_readiness(policy: &V, snapshot: &V, directory: &Path, family: &str, model: &str, now: Dto, control: &Path) -> A<V> {
+fn native_readiness(policy: &V, snapshot: &V, directory: &Path, family: &str, model: &str, now: Dto, control: &Path, new_session: bool) -> A<V> {
     let claude = family == "claude";
     let pause = agent_pause(control, now)?;
     let part = if claude { policy.clone() } else { policy.g("codex")? };
@@ -409,8 +409,10 @@ fn native_readiness(policy: &V, snapshot: &V, directory: &Path, family: &str, mo
         };
         (held, critical)
     } else {
-        let codex = snapshot.path(&["providers", "codex"])?;
-        let (hold, held) = if control.join("hold.json").exists() {
+        // A new Codex launch has no previous binding or critical state. Match
+        // launch::planned, which consults only the current hold file for admission.
+        let codex = if new_session { V::Null } else { snapshot.path(&["providers", "codex"])? };
+        let (hold, held) = if new_session || control.join("hold.json").exists() {
             // The hold of the installation's own file, which holds for as long as it says.
             let held = automation::hold(control, now).is_some();
             (V::Bool(held), held)
@@ -496,7 +498,7 @@ fn native_readiness(policy: &V, snapshot: &V, directory: &Path, family: &str, mo
 fn readiness(policy: &V, snapshot: &V, directory: &Path, provider: &str, model: &str, now: Dto) -> A<V> {
     let view = provider_view(snapshot, policy, provider, &[])?;
     let state = provider_state_directory(directory, provider)?;
-    let result = native_readiness(&view.g("policy")?, &view.g("snapshot")?, &state, &view.g("provider")?.s()?, model, now, directory)?;
+    let result = native_readiness(&view.g("policy")?, &view.g("snapshot")?, &state, &view.g("provider")?.s()?, model, now, directory, false)?;
     result.set("provider", provider.into())?;
     result.add_member("driver", view.path(&["registration", "driver"])?, true)?;
     Ok(result)
@@ -520,7 +522,7 @@ fn best_route(mut choices: Vec<Candidate>) -> V {
             .then_with(|| a.provider.cmp(&b.provider))
     });
     let Some(best) = choices.first() else {
-        return obj! {"provider" => V::Null, "slot" => V::Null, "availablePercent" => V::Null, "reason" => "no_eligible_account"};
+        return obj! {"provider" => V::Null, "family" => V::Null, "slot" => V::Null, "availablePercent" => V::Null, "reason" => "no_eligible_account"};
     };
     let reason = match choices.get(1) {
         None => "only_eligible",
@@ -562,7 +564,7 @@ fn choose_route(directory: &Path, now: Dto, expected: &V, exclude: &V) -> A<V> {
         if family == "codex" && !crate::capacity::fresh_timestamp(&observations.path(&["providers", "codex", "observedAt"])?, now)? {
             continue;
         }
-        let ready = native_readiness(&settings, &observations, &state, &family, "", now, directory)?;
+        let ready = native_readiness(&settings, &observations, &state, &family, "", now, directory, true)?;
         let selected = ready.g("selectedSlot")?;
         if !selected.t()? || (family == "claude" && selected.cne(&ready.g("activeSlot")?)?) {
             continue;
@@ -757,6 +759,29 @@ pub mod tests {
         assert!(verified().is_err());
         let empty = auto_route(&directory, noon(), &obj! {"exclude" => "claude"}).ok().unwrap();
         assert_eq!(is(&empty, &["provider"]), r#"{"is":null}"#);
+        assert!(empty.has("family").ok().unwrap() && empty.g("family").ok().unwrap().is_null());
+    }
+
+    #[test]
+    fn auto_starts_codex_without_a_prior_binding_and_respects_the_current_hold() {
+        let directory = state("agent-auto-admission");
+        changed(&directory, "policy.json", |p| put(p, &["codex"], "order", "soonest-reset".into()));
+        changed(&directory, "status.json", |s| {
+            let codex = s.path(&["providers", "codex"]).ok().unwrap();
+            let rows = codex.g("slots").ok().unwrap().arr();
+            let personal = crate::registry::copy(&rows[0]).ok().unwrap();
+            set(&personal, "id", "personal".into());
+            // One minute later than work, within the lead time for keeping a prior binding.
+            put(&personal, &["buckets", "codex", "windows", "300"], "resetsAt", V::I64(1789221660));
+            set(&codex, "slots", vec![rows[0].clone(), personal].into());
+            set(&codex, "observedAt", NOON.into());
+            set(&codex, "recommendedSlot", "personal".into());
+        });
+        let route = || auto_route(&directory, noon(), &V::Null).unwrap_or_else(|e| panic!("{}", e.message()));
+        assert_eq!(is(&ready(&directory, "codex"), &["selectedSlot"]), r#"{"is":"personal"}"#);
+        assert_eq!(is(&route(), &["slot"]), r#"{"is":"work"}"#);
+        fs::write(directory.join("hold.json"), r#"{"until":"2026-09-12T12:30:00Z"}"#).unwrap();
+        assert_eq!(is(&route(), &["provider"]), r#"{"is":"claude"}"#);
     }
 
     #[test]
