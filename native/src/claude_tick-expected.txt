@@ -259,7 +259,7 @@ A null
 P active=1 proposed= reason=switching disabled does=probing,continuing status0=relogin_required model0= warm0= active0=False critical=False selected=1 coverage=1/2 hold= accounts=2:stale_or_unavailable,1:below_margin_or_unknown
 K switch 2|switch 2 pings=4
 === spent
-L cswap 07:00 · slot 2 NEEDS RE-LOGIN -> hotpl8 add -Provider claude · active slot 1 (Reserve)
+L cswap 07:00 · slot 2 NEEDS RE-LOGIN -> hotpl8 renew · active slot 1 (Reserve)
 L   slot 2 (Work)  5h unknown  7d not reported  [relogin_required - re-login]
 L   slot 1 (Reserve)  5h 90%  7d 20% -> 3%/day, exhausts in ~24.0d
 A null

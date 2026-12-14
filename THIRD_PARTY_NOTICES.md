@@ -53,7 +53,7 @@ Adding a crate means recording it here, with its license and required notices, i
 
 ## Terminal Nyan Cat
 
-The compact animation in data/nyan-frames.json is adapted from [klange/nyancat](https://github.com/klange/nyancat), src/animation.c, retrieved 2026-09-13. Source SHA-256: `643ec750c8ce4b97a0eae55becca0cd43bed45427912a8be1ff63bb6fd01c510`. The original character is credited by upstream to Christopher Torres (prguitarman). No music is included. Cropping, sampling and the HotPl8 renderer are local adaptations.
+Earlier releases used a terminal animation adapted from [klange/nyancat](https://github.com/klange/nyancat), src/animation.c, retrieved 2026-09-13. Source SHA-256: `643ec750c8ce4b97a0eae55becca0cd43bed45427912a8be1ff63bb6fd01c510`. The original character is credited by upstream to Christopher Torres (prguitarman). No music is included. The current frames are original drawings of Laffy. The prior animation notice follows for historical attribution.
 
 Upstream NCSA license notice (retained verbatim):
 

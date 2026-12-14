@@ -2,7 +2,10 @@
 
 How to regenerate the documentation screenshots from fictional data with the production frame renderer.
 
-`operations.png` uses the optional operations fixture: collector health, weekly pace, an unconfirmed warm receipt and work-hour blocking. Like the primary dashboard image, it is rendered from fictional data through the production frame renderer.
+`operations.png` uses the operations fixture for collector health, weekly pace,
+an unconfirmed warm receipt and work-hour blocking. Everyday has 46% of the
+week and 77% of Fable left, so the purple line extends past the weekly fill.
+Reserve has 83% of the week left and no Fable. Both are fictional accounts.
 
 From the repository root, on Windows with Windows PowerShell 5.1 and Consolas, with the compiled reader built:
 
@@ -21,15 +24,15 @@ Change the renderer for a UI change, or the fixture for a different documentatio
 
 `dashboard.png` fixes the opening view at 94 columns by 25 rows. `details.png` renders the last details page at 94 by 34 with the same pinned provider overview. `operations.png` exercises operational detail at 110 by 50. All use the same fixed clock and renderer.
 
-Capacity fixtures declare fictional per-window weights. `nyan.png` uses the bundled attributed animation with a frozen frame; critical/unknown frames should be added or regenerated alongside main/detail screenshots. `unknown.png` removes the Claude capacity weights, and its two Claude accounts have no detected plan, so each is size 1, the smallest plan; Codex keeps its calibrated weights. An image is drawn from the escape sequences a terminal is sent, so it has the terminal's cells and palette.
+Capacity fixtures declare fictional per-window weights. `nyan.png` shows Laffy at rest; critical/unknown frames should be added or regenerated alongside main/detail screenshots. `unknown.png` removes the Claude capacity weights, and its two Claude accounts have no detected plan, so each is size 1, the smallest plan; Codex keeps its calibrated weights. An image is drawn from the escape sequences a terminal is sent, so it has the terminal's cells and palette.
 
-`nyan-compact.png` shows the animation at 48 columns by 24 rows. The cat switches between purpose-drawn five-row compact and nine-row original sprites, reserving space for account details. Both use exact palette pixels without interpolation or blur. Playback uses 12 sprite frames per second and approximately 24 starfield updates per second. A refresh of the state takes a few milliseconds, so it is laid out between two frames of the animation.
+`nyan-compact.png` shows the animation at 48 columns by 24 rows. Laffy has separate five-row and nine-row drawings to leave room for account details. After editing the pixel art or poses in `scripts/laffy.mjs`, run `node scripts/laffy.mjs` to rebuild both sizes in `data/nyan-frames.json`, then regenerate these screenshots. Both use exact palette pixels without interpolation or blur. Playback uses 12 sprite frames per second and approximately 24 starfield updates per second. A refresh of the state takes a few milliseconds, so it is laid out between two frames of the animation.
 
 `available-now.png` shows the important counterexample: 90% weekly remaining, zero usable now, and a projected refill in five hours. It uses fictional detected Pro plans without window conversions, so each is sized from the catalogue.
 
 `session-capacity.png` shows three equal plans at 100%, 100% and 75% session allowance: 91.7% now, gaining 8.3 points at the next useful reset. Its two Codex accounts have distinct numbered headers, with one exhausted and the other ready for the next launch.
 
-`nyan-apple-terminal.png` (113 × 33) and `nyan-apple-terminal-large.png`
+`nyan-apple-terminal.png` (79 × 28) and `nyan-apple-terminal-large.png`
 (109 × 40) exercise the production ANSI encoder with `TERM_PROGRAM=Apple_Terminal`,
 including the cached live Nyan frame. An independent fixture decoder maps the
 emitted fixed 256-color indices to pixels. These are fictional CI previews of the

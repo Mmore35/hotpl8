@@ -2727,8 +2727,8 @@ refused: Invalid policy: mode must be monitor or automate.
 │  CODEX                                                                               next: Work  │
 │  [███████████████████▌▒▒▒▒▒▒··············]  ~49% now  +16% in 2h 00m   7d 51%                   │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────┤
-│  ! Everyday sign-in ends in 3d  ·  hotpl8 add -Provider claude                                   │
-│  ! Reserve sign-in ended  ·  hotpl8 add -Provider claude                                         │
+│  ! Everyday sign-in ends in 3d  ·  hotpl8 renew                                                  │
+│  ! Reserve sign-in ended  ·  hotpl8 renew                                                        │
 │  CLAUDE  /  2 subscriptions                                                                      │
 │  ● Everyday  [1]  ·  ACTIVE                                                                      │
 │    5h  ████████████▍·······   62%   reset 1h 23m  ·  Sat 13:23                                   │

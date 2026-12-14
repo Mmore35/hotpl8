@@ -31,6 +31,8 @@ hold.json
 
 # Local Codex observations and scheduler ownership
 codex-state.json
+reset-notes.json
+reset-notes.lock
 codex-observations.jsonl
 tick.lock
 # Local installation, native account files, and review/build artifacts

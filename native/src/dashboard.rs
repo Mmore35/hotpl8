@@ -15,6 +15,7 @@ use crate::paint::{self, bar, budget_tone, cells, clean, padded, pulsed, right, 
 use crate::policy::actions;
 use crate::ps::*;
 use crate::registry::{configured_providers, provider_accounts, provider_definition, provider_view, Account};
+use crate::scoped::{self, Allowance, FABLE};
 use crate::time::Dto;
 use crate::tray::{codex_account_state, read_retrying};
 use crate::{cat, hash, obj};
@@ -240,6 +241,9 @@ fn whole_text(value: &V) -> R<String> {
 /// One window of an account: how much is left, and when it comes back.
 #[derive(Clone)]
 struct Quota {
+    allowance: Allowance,
+    underline: bool,
+    scope_glide: Option<Glide>,
     label: String,
     size: usize,
     left: Option<f64>,
@@ -260,12 +264,23 @@ impl Quota {
             Some(left) => {
                 let shown = if self.motion { tween(left, self.glide, seconds) } else { left };
                 let reveal = if self.motion { paint::reveal(seconds) } else { 1.0 };
-                spans.extend(bar(shown, 0.0, 0.0, self.size, pulsed(self.health, pulse), reveal, -1.0));
+                let track = bar(shown, 0.0, 0.0, self.size, pulsed(self.health, pulse), reveal, -1.0);
+                if let Some(balance) = self.allowance.left().filter(|_| self.underline) {
+                    let value = tween(balance, self.scope_glide, seconds);
+                    let length = (self.size as f64 * value * reveal / 100.0).round() as usize;
+                    spans.extend(paint::underline(track, length));
+                } else {
+                    spans.extend(track);
+                }
             }
             None => spans.push(Span::new("·".repeat(self.size), Tone::Border)),
         }
         spans.push(Span::new(format!("  {}", self.percent), self.health));
-        spans.push(Span::new(format!("   {}", self.reset), Tone::Muted));
+        if self.allowance != Allowance::Absent {
+            spans.push(Span::new(format!("  {FABLE} {}", self.allowance.label()), Tone::Lavender));
+        }
+        let gap = if self.size < 12 && self.allowance != Allowance::Absent { " " } else { "   " };
+        spans.push(Span::new(format!("{gap}{}", self.reset), Tone::Muted));
         spans
     }
 }
@@ -610,6 +625,7 @@ fn providers(status: &V, policy: &V) -> R<Vec<Provider>> {
 
 /// One reading of a window, as the snapshot holds it.
 struct Reading<'a> {
+    weekly_allowance: Allowance,
     label: &'a str,
     used: &'a V,
     reset: &'a V,
@@ -622,6 +638,7 @@ struct Reading<'a> {
 
 /// One layout of the frame's rows. Only a layout records where a bar is going.
 struct Pass<'a> {
+    plain: bool,
     status: &'a V,
     policy: &'a V,
     accounts: &'a [Account],
@@ -660,9 +677,34 @@ impl Pass<'_> {
             Some(left) if self.motion && !reading.key.is_empty() && self.seconds > 0.0 => self.tweens.anchor(&format!("quota|{}", reading.key), left, self.seconds),
             _ => None,
         };
+        let underline = !self.plain && self.width >= 60 && fresh.is_some();
+        let scope_glide = if self.motion && reading.label == "7d" {
+            let key = format!("scope|{}|{FABLE}", reading.key);
+            if let Some(balance) = reading.weekly_allowance.left().filter(|_| underline) {
+                self.tweens.anchor(&key, balance, self.seconds)
+            } else {
+                self.tweens.forget(&key);
+                None
+            }
+        } else {
+            None
+        };
+        // Budget both bars together. At 48 columns the frame takes two cells,
+        // the label and weekly percent take 14, and "  Fable 100%   awaiting read"
+        // takes 28. Reclaim two spaces before the reset when the track shrinks.
+        let size = if self.width >= 80 {
+            20
+        } else if reading.weekly_allowance != Allowance::Absent && self.width < 56 {
+            (self.width - 42).min(11)
+        } else {
+            12
+        };
         let quota = Quota {
+            allowance: if reading.label == "7d" { reading.weekly_allowance } else { Allowance::Absent },
+            underline,
+            scope_glide,
             label: reading.label.to_string(),
-            size: if self.width >= 80 { 20 } else { 12 },
+            size,
             left,
             low: fresh.is_some_and(|left| left < 10.0),
             health: fresh.map_or(Tone::Muted, budget_tone),
@@ -671,7 +713,7 @@ impl Pass<'_> {
             motion: self.motion,
             glide,
         };
-        let live = if self.motion && left.is_some() { Some(Live { until: settled(glide), looped: quota.low, rate: 150, border: None, paint: Paint::Quota(quota.clone()) }) } else { None };
+        let live = if self.motion && left.is_some() { Some(Live { until: settled(glide).max(settled(scope_glide)), looped: quota.low, rate: 150, border: None, paint: Paint::Quota(quota.clone()) }) } else { None };
         Ok(Line { spans: quota.spans(self.seconds), live })
     }
 
@@ -712,7 +754,7 @@ impl Pass<'_> {
             if let Some(notice) = sign_in_notice(&slot.g("signInEndsAt")?, now)? {
                 let label = slot.g("label")?;
                 let name = if label.t()? { label.s()? } else { cat!("Slot ", slot.g("slot")?) };
-                out.push(row(format!("  ! {name} {notice}  ·  hotpl8 add -Provider claude"), Tone::Amber));
+                out.push(row(format!("  ! {name} {notice}  ·  hotpl8 renew"), Tone::Amber));
             }
         }
         for account in filter(&readable, |account| Ok(account.t()? && account.g("slot")?.t()?))? {
@@ -740,6 +782,23 @@ impl Pass<'_> {
             Span::new(badge, badge_tone(badge)?),
         ];
         Ok(Line { spans, live: None })
+    }
+
+    fn reset_badge(&self, header: &mut Line, slot: &V, accent: Tone) {
+        let Some(reset) = crate::resets::badge(slot, self.now) else { return };
+        let tone = if reset.soon { Tone::Amber } else { accent };
+        let used: usize = header.spans.iter().map(|span| cells(&span.text)).sum();
+        let room = self.width.saturating_sub(2 + used); // both frame edges
+        if let Some(short) = reset.compact {
+            if cells(&reset.text) + 5 > room {
+                // Never truncate the unit of a countdown on a narrow terminal.
+                if cells(&short) + 1 <= room {
+                    header.spans.push(Span::new(format!(" {short}"), tone));
+                }
+                return;
+            }
+        }
+        header.spans.push(Span::new(format!("  ·  {}", reset.text), tone));
     }
 
     fn heading(provider: &Provider, family: &str, count: usize) -> R<String> {
@@ -804,17 +863,25 @@ impl Pass<'_> {
             if detected {
                 badge = cat!(badge, " · ", plan.g("label")?);
             }
-            out.push(Self::account(&name, &id.s()?, &badge, Tone::Peach, slot.g("active")?.t()? && !disabled)?);
+            let mut header = Self::account(&name, &id.s()?, &badge, Tone::Peach, slot.g("active")?.t()? && !disabled)?;
+            if !disabled {
+                self.reset_badge(&mut header, slot, Tone::Peach);
+            }
+            out.push(header);
             if disabled {
                 continue;
             }
+            let mut fable = scoped::allowance(slot, policy, FABLE, now)?;
+            if is_stale && fable != Allowance::Absent {
+                fable = Allowance::Unknown;
+            }
             for (label, used, reset) in [("5h", "used5h", "reset5h"), ("7d", "used7d", "reset7d")] {
-                let key = cat!(provider.id, "|", id, "|", label);
+                let key = cat!(provider.id, "|", id, "|", slot.g("streamKey")?, "|", label);
                 // No five-hour limit, so no row for one: the plan beside the name says why.
                 if label == "5h" && slot.g("limit5h")?.eq_s("none")? {
                     continue;
                 }
-                out.push(self.quota(Reading { label, used: &slot.g(used)?, reset: &slot.g(reset)?, observed: &observed, unix: false, unconfirmed: false, stale: is_stale, key })?);
+                out.push(self.quota(Reading { label, weekly_allowance: fable, used: &slot.g(used)?, reset: &slot.g(reset)?, observed: &observed, unix: false, unconfirmed: false, stale: is_stale, key })?);
             }
             if compact {
                 continue;
@@ -850,8 +917,13 @@ impl Pass<'_> {
             if plan.t()? && !detected {
                 notes.push("plan unverified".to_string());
             }
+            if let Allowance::Known { reset, .. } = fable {
+                if catch(|| Dto::of(&slot.g("reset7d")?))?.is_none_or(|week| week.unix_seconds() != reset.unix_seconds()) {
+                    notes.push(format!("{FABLE} {}", reset_text(&reset.o().into(), now, false, self.width >= 96, false)?));
+                }
+            }
             for scope in slot.g("scoped")?.arr() {
-                if scope.t()? {
+                if scope.is_obj() && !scoped::named(&scope, FABLE)? {
                     notes.push(cat!(lead(&scope.g("name")?)?, " ", scope.g("pct")?, "% used"));
                 }
             }
@@ -889,7 +961,11 @@ impl Pass<'_> {
             if disabled {
                 badge = "DISABLED".to_string();
             }
-            out.push(Self::account(&name, &id.s()?, &badge, Tone::Cyan, badge == "NEXT LAUNCH")?);
+            let mut header = Self::account(&name, &id.s()?, &badge, Tone::Cyan, badge == "NEXT LAUNCH")?;
+            if !disabled {
+                self.reset_badge(&mut header, &item, Tone::Cyan);
+            }
+            out.push(header);
             if disabled {
                 continue;
             }
@@ -935,6 +1011,7 @@ impl Pass<'_> {
                     };
                     let key = cat!(provider.id, "|", id, "|", &**bucket_name, "|", &**minutes);
                     out.push(self.quota(Reading {
+                        weekly_allowance: Allowance::Absent,
                         label: &label,
                         used: &window.g("usedPercent")?,
                         reset: &window.g("resetsAt")?,
@@ -1177,7 +1254,7 @@ pub fn frame(status: &V, policy: &V, now: Dto, view: &View, tweens: &mut Tweens)
     let providers = providers(status, policy)?;
     // Nothing to switch between until an account exists, so first run stays quiet.
     let automation = if status.t()? || !accounts.is_empty() { Some(automation(status, policy, now)?) } else { None };
-    let mut pass = Pass { status, policy, accounts: &accounts, providers: &providers, now, width, seconds: view.seconds, motion, tweens };
+    let mut pass = Pass { plain: view.plain, status, policy, accounts: &accounts, providers: &providers, now, width, seconds: view.seconds, motion, tweens };
     let mut rows = pass.rows(height < 32, false)?;
     let summary = pass.overview(inside)?;
     let mut cat: Vec<Line> = Vec::new();
@@ -1295,6 +1372,66 @@ pub mod tests {
         drawn_under(POLICY, view)
     }
 
+    #[test]
+    fn narrow_fable_rows_align_and_keep_the_weekly_reset_readable() {
+        let now = noon();
+        let policy = parse(POLICY, "").ok().unwrap();
+        let status = parse(STATUS, "").ok().unwrap();
+        let first = status.g("slots").ok().unwrap().arr()[0].clone();
+        let scope = obj! {"name" => FABLE, "pct" => 0, "resetsAt" => "2026-09-13T12:00:00Z"};
+        first.add_member("scoped", vec![scope.clone()].into(), false).ok().unwrap();
+        let draw = |width| rows(&frame(&status, &policy, now, &view(width, 24), &mut Tweens::default()).ok().unwrap());
+        first.set("reset7d", "2026-09-12T11:59:50Z".into()).ok().unwrap();
+        for width in 48..=60 {
+            let lines = draw(width);
+            let five = lines.iter().find(|s| s.trim_start().starts_with("5h ")).unwrap();
+            let week = lines.iter().find(|s| s.contains("Fable ")).unwrap();
+            assert!(week.contains("Fable 100%") && week.ends_with("awaiting read"), "{width}: {week}");
+            let column = |s: &str| cells(s.split_once('%').unwrap().0);
+            assert_eq!(column(five), column(week), "{five}\n{week}");
+        }
+        first.set("reset7d", V::Null).ok().unwrap();
+        scope.set("resetsAt", now.o().into()).ok().unwrap();
+        assert!(draw(48).iter().any(|s| s.contains("Fable ? reset ?")));
+    }
+
+    #[test]
+    fn fable_is_an_independent_line_with_static_digits_and_no_extra_quota_row() {
+        let now = noon();
+        let policy = parse(POLICY, "").ok().unwrap();
+        let status = parse(STATUS, "").ok().unwrap();
+        let first = status.g("slots").ok().unwrap().arr()[0].clone();
+        let scoped = obj! {"name" => FABLE, "pct" => 2, "resetsAt" => "2026-09-13T12:00:00Z"};
+        first.add_member("scoped", vec![scoped.clone()].into(), false).ok().unwrap();
+        first.add_member("streamKey", "first".into(), false).ok().unwrap();
+        let mut tweens = Tweens::default();
+        let mut draw = |v: View| frame(&status, &policy, now, &v, &mut tweens).ok().unwrap();
+        for width in [48, 60, 80, 110] {
+            let plain = rows(&draw(view(width, 24))).join("\n");
+            assert!(plain.contains("46%  Fable 98%") && !plain.contains('▁'), "{plain}");
+        }
+        let full = draw(lit(2.0, true));
+        let text = rows(&draw(view(100, 60))).join("\n");
+        assert!(text.contains("Fable reset 1d 00h") && !text.contains("Fable 2% used"), "{text}");
+        let line = |f: &Frame| f.lines.iter().position(|line| paint::text(&line.spans).contains("Fable ")).unwrap();
+        let at = line(&full);
+        assert_eq!(paint::text(&full.lines[at].spans).matches('▁').count(), 20);
+        scoped.set("pct", 80.into()).ok().unwrap();
+        let changed = draw(lit(3.0, true));
+        let moving = changed.lines[at].live.as_ref().unwrap();
+        assert!(paint::text(&moving.spans(3.0)).contains("Fable 20%"));
+        assert_eq!(paint::text(&moving.spans(3.0)).matches('▁').count(), 20);
+        assert_eq!(paint::text(&moving.spans(3.5)).matches('▁').count(), 4);
+        assert!(!moving.moving(3.6));
+        first.set("streamKey", "another".into()).ok().unwrap();
+        scoped.set("pct", 100.into()).ok().unwrap();
+        assert!(!paint::text(&draw(lit(4.0, true)).lines[at].spans).contains('▁'));
+        scoped.set("resetsAt", now.o().into()).ok().unwrap();
+        let due = draw(lit(5.0, false));
+        assert!(rows(&due).join("\n").contains("Fable ?"));
+        assert!(due.lines[at].live.is_none());
+    }
+
     /// Each row between the frame's edges without the blanks that fill it, and a rule as its
     /// two ends.
     fn rows(frame: &Frame) -> Vec<String> {
@@ -1327,9 +1464,9 @@ pub mod tests {
         let expected = vec![
             "╭╮".to_owned(),
             across(100, "  hotpl8  ·  nyan   ○ auto-switch off", "read 42s ago"),
-            r#"  ~~~~~~[::::] /\_/\"#.to_owned(),
-            "  ~~~~~~[::::]( o.o )  hotpl8 / nyan".to_owned(),
-            r#"         "  "  " ""#.to_owned(),
+            "  *    ~\\_..__ /\\_/\\".to_owned(),
+            "  =====(  ||  (=^.^=)  hotpl8 / nyan".to_owned(),
+            "     +  (_/--o(_/  *".to_owned(),
             "├┤".to_owned(),
             "  CLAUDE".to_owned(),
             "  [█████████████████████████████████████▍▒▒]  ~94% now  +6% in 1h 23m   7d 77%".to_owned(),
@@ -1672,6 +1809,23 @@ pub mod tests {
     /// Whether two rules follow each other anywhere in the frame.
     fn doubled_rule(frame: &Frame) -> bool {
         rows(frame).windows(2).any(|pair| pair[0] == "├┤" && pair[1] == "├┤")
+    }
+
+    #[test]
+    fn banked_resets_share_the_account_header_in_both_layouts() {
+        let status = with(FLEET, r#""id":"main""#, r#""id":"main","bankedResets":{"source":"codex","availableCount":2,"credits":[{"expiresAt":"2026-11-09T12:00:00Z"}]}"#);
+        let status = of_account(&status, 1, r#""used5h":25"#, r#""used5h":25,"bankedResets":{"source":"manual","availableCount":1,"credits":[{"kind":"fable","availableCount":1,"expiresAt":"2026-09-10T14:00:00Z"}]}"#);
+        for height in [24, 60] {
+            let text = page(&fleet_drawn(&status, FLEET_POLICY, &terminal(94, height)));
+            assert!(text.contains("Resets: 1 fable (manual) · exp 2h"), "{text}");
+            assert!(text.contains("Resets: 2 · exp 60d"), "{text}");
+        }
+        let narrow = fleet_drawn(&status, FLEET_POLICY, &terminal(48, 60));
+        let text = page(&narrow);
+        assert!(text.contains("1R exp 2h"), "{text}");
+        assert!(text.contains("2R exp 60d"), "{text}");
+        assert!(narrow.lines.iter().flat_map(|line| &line.spans)
+            .any(|span| span.text.contains("1R exp 2h") && span.tone == Tone::Amber));
     }
 
     #[test]
@@ -2070,9 +2224,9 @@ pub mod tests {
         assert!(!shown(FLEET).contains("sign-in"));
         assert!(!shown(&ending("2026-09-20")).contains("sign-in"));
         let near = fleet_drawn(&ending("2026-09-13"), FLEET_POLICY, &terminal(100, 100));
-        let warned = near.lines.iter().flat_map(|line| &line.spans).find(|span| span.text.contains("Claude 1 sign-in ends in 3d  ·  hotpl8 add -Provider claude"));
+        let warned = near.lines.iter().flat_map(|line| &line.spans).find(|span| span.text.contains("Claude 1 sign-in ends in 3d  ·  hotpl8 renew"));
         assert_eq!(warned.map(|span| span.tone), Some(Tone::Amber), "{}", page(&near));
-        assert!(shown(&ending("2026-09-09")).contains("Claude 1 sign-in ended  ·  hotpl8 add -Provider claude"));
+        assert!(shown(&ending("2026-09-09")).contains("Claude 1 sign-in ended  ·  hotpl8 renew"));
     }
 
     #[test]

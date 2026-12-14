@@ -15,6 +15,22 @@ hotpl8 explain
 
 Native account directories must already be independently signed in. Codex enrollment checks existing homes for duplicate subscriptions before saving. Failed verification or cancellation preserves existing policy. `hotpl8 capabilities -AsJson` distinguishes installed tools, enrolled accounts, fresh quota evidence and experimental capabilities. It is an offline report; an installed CLI is not proof of authentication.
 
+## Fable preview
+
+`hotpl8 status` shows remaining Fable allowance next to weekly usage.
+`hotpl8 explain` lists the hypothetical choice and each account's
+eligibility. The JSON forms expose `scopePreviews.<provider>.Fable`
+when applicable. The slot is null if no candidate qualifies and
+`actionPermitted` is always false. A reset shown for an unavailable
+choice is the earliest expected recheck, subject to a new observation.
+
+Among eligible accounts in the same tier, the preview prefers the higher
+Fable percentage and breaks ties with the ordinary policy. Percentages
+compare fractions of each plan and cannot predict a number of requests.
+Explicit `claudeModels` constraints still apply to every model. A Fable
+reading by itself never enables that setting. Claude continues using the
+machine login. Codex keeps its existing default meter.
+
 ## Account controls and pause
 
 ```powershell
@@ -137,7 +153,7 @@ Run `hotpl8 tray` in a Windows desktop session. It shows account details from th
 
 Notifications require `notificationsEnabled: true` and follow work hours. They cover sustained collector failure, no eligible account, native sign-in needs, a Claude sign-in within a week of its end and a fresh depletion estimate. Transition state persists across restarts and ignores harmless reset drift. Routine polls and warm successes do not notify. Windows may suppress balloons under system notification settings. This companion is optional, is not installed at startup, and has not yet completed an interactive desktop/idle-resource qualification pass. Native Mac delivery belongs to the [Mac handoff](plans/macos-handoff.md).
 
-A Claude sign-in has a fixed end, about a month after a person signed in. Renewal replaces the token and leaves that date alone, so daily use does not extend it, and only signing in again sets a new one. In every mode, HotPl8 reads `refreshTokenExpiresAt` from the live credentials in Claude Code's folder (`CLAUDE_CONFIG_DIR` when set, else `.claude` in the home) for the active account and from cswap's stored copy for the others, and publishes it as `signInEndsAt`. Within a week of that date the status line, dashboard and tray name the account and `hotpl8 add -Provider claude`; nothing is held back on account of it, so an account stays usable to its end. Past the date, the account is called for at once and no warm or recovery request is sent through it. HotPl8 cannot move the date. On a Mac the active account has no date: Claude Code renews it in the Keychain, which does not show the date, and a file beside it can be out of date, so `signInEndsAt` is `null` and no warning appears for it. Other accounts there have a date only when cswap keeps their copy in a file.
+A Claude sign-in has a fixed end, about a month after a person signed in. Renewal replaces the token and leaves that date alone, so daily use does not extend it, and only signing in again sets a new one. In every mode, HotPl8 reads `refreshTokenExpiresAt` from the live credentials in Claude Code's folder (`CLAUDE_CONFIG_DIR` when set, else `.claude` in the home) for the active account and from cswap's stored copy for the others, and publishes it as `signInEndsAt`. Within a week of that date the status line, dashboard and tray name the account and `hotpl8 renew` ([sign in again](onboarding.md#sign-in-again-when-a-claude-sign-in-ends)); nothing is held back on account of it, so an account stays usable to its end. Past the date, the account is called for at once and no warm or recovery request is sent through it. HotPl8 cannot move the date. On a Mac the active account has no date: Claude Code renews it in the Keychain, which does not show the date, and a file beside it can be out of date, so `signInEndsAt` is `null` and no warning appears for it. Other accounts there have a date only when cswap keeps their copy in a file.
 
 The dashboard, status command and tray share the [provider overview](provider-overview.md). `status -AsJson` adds `providerOverview` while retaining all per-account fields; `explain -AsJson` also includes it. `remainingPercent` is null with partial coverage; `knownRemainingPercent` and `unknownPercent` use the full enabled membership as their denominator. `computedAt` is the calculation clock, not a quota observation timestamp.
 

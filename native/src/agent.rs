@@ -219,6 +219,7 @@ struct Row {
     age: Option<f64>,
     reserve: bool,
     windows: Vec<V>,
+    banked_resets: Option<V>,
 }
 
 /// Whether the selector's choice is an account the checks above passed.
@@ -269,6 +270,7 @@ fn native_readiness(policy: &V, snapshot: &V, directory: &Path, family: &str, mo
         let mut reason = "no_observation".to_string();
         let mut eligible = false;
         let mut windows: Vec<V> = Vec::new();
+        let mut banked_resets = None;
         let longest = if claude && !policy.g("maxUsageAgeS")?.is_null() { policy.g("maxUsageAgeS")?.dbl()? } else { 900.0 };
         if listed(id, &part.g("disabled")?)? {
             reason = "disabled".into();
@@ -282,6 +284,7 @@ fn native_readiness(policy: &V, snapshot: &V, directory: &Path, family: &str, mo
             } else if slot.g("streamKey")?.t()? && identities.contains(&slot.g("streamKey")?.s()?)? {
                 reason = "duplicate_subscription".into();
             } else {
+                banked_resets = crate::resets::for_agent(&slot, claude, now);
                 if slot.g("streamKey")?.t()? {
                     identities.insert(&slot.g("streamKey")?.s()?)?;
                 }
@@ -364,7 +367,7 @@ fn native_readiness(policy: &V, snapshot: &V, directory: &Path, family: &str, mo
                 }
             }
         }
-        rows.push(Row { slot: id.clone(), eligible, reason: known(&reason).to_string(), observed_at: time(&observed)?, age: seen, reserve: listed(id, &part.g("reserve")?)?, windows });
+        rows.push(Row { slot: id.clone(), eligible, reason: known(&reason).to_string(), observed_at: time(&observed)?, age: seen, reserve: listed(id, &part.g("reserve")?)?, windows, banked_resets });
     }
     let (mut selected, mut proposed);
     let mut switching = false;
@@ -450,10 +453,10 @@ fn native_readiness(policy: &V, snapshot: &V, directory: &Path, family: &str, mo
             next = resets;
         }
     }
-    let accounts: Vec<V> = rows
+    let accounts = rows
         .into_iter()
         .map(|row| {
-            obj! {
+            let account = obj! {
                 "slot" => row.slot,
                 "eligible" => row.eligible,
                 "reason" => row.reason,
@@ -461,9 +464,13 @@ fn native_readiness(policy: &V, snapshot: &V, directory: &Path, family: &str, mo
                 "ageSeconds" => seconds(row.age),
                 "reserve" => row.reserve,
                 "windows" => row.windows,
+            };
+            if let Some(summary) = row.banked_resets {
+                account.add_member("bankedResets", summary, false)?;
             }
+            Ok(account)
         })
-        .collect();
+        .collect::<R<Vec<V>>>()?;
     Ok(obj! {
         "provider" => family,
         "meter" => meter,
@@ -520,6 +527,7 @@ fn data(operation: &str, directory: &Path, provider: &str, model: &str, now: Dto
         _ => return Ok(fail(format!("The agent interface has no operation named {operation} that is answered from the files."))?),
     }
     let snapshot = read_snapshot(directory)?;
+    crate::resets::annotate(directory, &snapshot, now)?;
     if operation == "readiness" {
         return readiness(&policy, &snapshot, directory, provider, model, now);
     }
