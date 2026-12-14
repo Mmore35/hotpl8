@@ -196,8 +196,22 @@ fn native_overview(snapshot: &V, policy: &V, now: Dto, family: &str, in_use: boo
     let known = if total > 0 { dbl(sum / whole)? } else { V::Dbl(0.0) };
     let unknown = if total > 0 { dbl(100.0 * unread / whole)? } else { V::Dbl(100.0) };
     let ready = !where_truthy(&members, "eligible")?.is_empty();
+    // What the bar shows as usable now: quota headroom, counted below the switch margins too.
+    let immediate = provider_capacity(snapshot, &part, family, now, meter, true)?;
+    let left = immediate.g("usableNowPercent")?;
     let mut availability = if total == 0 {
         "No accounts enabled"
+    } else if !ready
+        && !ready_when_read
+        && left.is_number()
+        && left.gt_i(0)?
+        && filter(&members, |member| member.g("reason")?.eq_s("below_margin"))?.len() == members.len()
+    {
+        // The bar beside this counts what those accounts have left, so "unavailable" read as a
+        // contradiction of it (the owner, 2026-12-13): what is left is held back, not gone.
+        // A used-up window counts as below its margin too (decision.rs), so only the bar
+        // tells held back from gone: with nothing left at all, the provider stays unavailable.
+        "Held back - every account is below its switch margin"
     } else if !ready && !ready_when_read {
         "Unavailable now - see details"
     } else if claude {
@@ -273,7 +287,6 @@ fn native_overview(snapshot: &V, policy: &V, now: Dto, family: &str, in_use: boo
     if in_use && !["manual / no collector evidence", "recent collection completed", "collecting"].contains(&health.as_str()) {
         availability = cat!(availability, "; ", health);
     }
-    let immediate = provider_capacity(snapshot, &part, family, now, meter, true)?;
     let critical = capacity.path(&["critical", "active"])?.t()?;
     if critical {
         let ranked = capacity.path(&["critical", "ranked"])?;
@@ -557,6 +570,33 @@ mod tests {
         let gone = claude("2026-10-06T11:58:00.0000000+00:00");
         assert_eq!(said(&gone, "availability"), r#""Readings stale - refresh""#);
         assert_eq!(said(&gone.g("members").ok().unwrap().each()[0], "reason"), r#""stale""#);
+    }
+
+    /// Accounts all below their switch margin still have something left, and the bar counts
+    /// it: they are said to be held back, not unavailable.
+    #[test]
+    fn accounts_all_below_their_margin_are_held_back_not_unavailable() {
+        set_core(false);
+        crate::display::packaged_data(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+        let slot = |id: u8, fresh: bool, used5h: u8| {
+            format!(r#"{{"slot":{id},"label":"S{id}","status":"ok","fresh":{fresh},"observedAt":"2026-10-06T11:59:00.0000000+00:00","used5h":{used5h},"reset5h":"2026-10-06T14:00:00.0000000+00:00","used7d":50,"reset7d":"2026-10-09T12:00:00.0000000+00:00","active":{}}}"#, id == 1)
+        };
+        let policy = parse(r#"{"prefer":[1,2],"reserve":[],"mode":"monitor","margin5h":25,"margin7d":20,"hysteresis":10,"labels":{"1":"S1","2":"S2"}}"#, "").ok().unwrap();
+        let now = Dto::parse("2026-10-06T12:00:00.0000000+00:00").ok().unwrap();
+        let availability = |slots: &[String]| {
+            let snapshot = parse(&format!(r#"{{"generatedAt":"2026-10-06T12:00:00.0000000+00:00","active":1,"slots":[{}]}}"#, slots.join(",")), "").ok().unwrap();
+            let claude = provider_overview(&snapshot, &policy, now).ok().unwrap().g("claude").ok().unwrap();
+            claude.g("availability").ok().unwrap().s().ok().unwrap()
+        };
+        // 5h at 21% and 10% left: both under the 25% margin, neither at zero.
+        assert_eq!(availability(&[slot(1, true, 79), slot(2, true, 90)]), "Held back - every account is below its switch margin");
+        // One account below its margin and one whose reading is old: not every account is held back.
+        assert_eq!(availability(&[slot(1, true, 79), slot(2, false, 90)]), "Unavailable now - see details");
+        assert_eq!(availability(&[slot(1, true, 50), slot(2, true, 90)]), "Ready");
+        // A used-up account beside one below its margin: what the other has left is still held back.
+        assert_eq!(availability(&[slot(1, true, 100), slot(2, true, 90)]), "Held back - every account is below its switch margin");
+        // Nothing left anywhere: nothing is held back.
+        assert_eq!(availability(&[slot(1, true, 100), slot(2, true, 100)]), "Unavailable now - see details");
     }
 
     /// The collector stops reading a provider whose last account was parked; how its last

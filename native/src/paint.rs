@@ -263,6 +263,34 @@ pub fn bar(value: f64, gain: f64, unknown: f64, size: usize, tone: Tone, reveal:
     spans
 }
 
+/// Two independent scales in one row. Where the line crosses a partial
+/// weekly cell, give the background that fraction of the health colour.
+pub fn underline(track: Vec<Span>, length: usize) -> Vec<Span> {
+    let mut left = length;
+    let mut out = Vec::new();
+    for span in track {
+        let count = span.text.chars().count();
+        let take = left.min(count);
+        left -= take;
+        if take == 0 {
+            out.push(span);
+            continue;
+        }
+        let mut line = Span::new("▁".repeat(take), Tone::Lavender);
+        if let Some(index) = "▏▎▍▌▋▊▉█".chars().position(|c| span.text.starts_with(c)) {
+            line.background = Some(Tone::Rgb(BACKGROUND).mixed(span.tone, (index + 1) as f64 / 8.0));
+            if index >= 4 {
+                line.tone = Tone::Rgb([104, 65, 196]);
+            }
+        }
+        out.push(line);
+        if take < count {
+            out.push(Span { text: span.text.chars().skip(take).collect(), ..span });
+        }
+    }
+    out
+}
+
 /// A tone brightened in step with a pulse, for what is nearly out.
 pub fn pulsed(tone: Tone, pulse: f64) -> Tone {
     if pulse == 0.0 {
@@ -327,6 +355,10 @@ pub fn settled(glide: Option<Glide>) -> f64 {
 pub struct Tweens(HashMap<String, (f64, Option<Glide>)>);
 
 impl Tweens {
+    pub fn forget(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+
     /// The glide of the bar named `key` towards `target`. A target that moved restarts the
     /// glide from what is on screen now; the same target again leaves a glide in flight.
     pub fn anchor(&mut self, key: &str, target: f64, seconds: f64) -> Option<Glide> {

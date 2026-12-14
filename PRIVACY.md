@@ -1,10 +1,18 @@
 # Privacy and local data
 
+When optional history is enabled, a confirmed Fable reading uses the same
+bounded local history store as weekly readings. It records the subscription
+pseudonym, allowance name, usage percentage, observation and reset times.
+The read-only comparison uses cached readings and requires no additional
+provider requests or conversation data.
+
 What HotPl8 reads, stores and sends. Everything it keeps stays on your machine; it has no telemetry.
 
 HotPl8 has no telemetry service. Quota collection invokes native provider tools, which contact their providers and retain their own authentication/logging behavior. Cached dashboard, status, and doctor commands do not call quota APIs or send prompts. Enabled Claude warming/recovery sends a prompt and can consume subscription capacity.
 
 The state directory contains policy.json (account homes/labels and action choices), status snapshots, Codex observations and identity/binding hashes, warming timestamps, a lock file, and bounded event logs. Codex observation history is capped; event logs rotate. Hashes and quotas can still identify or describe a user and are not anonymous data. Do not upload the state folder.
+
+Codex snapshots and observations can include banked reset counts, expiry times and short account-specific references derived from the offer IDs. Raw offer IDs and descriptions stay out of these files. The local `reset-notes.json` stores Claude counts, kinds, timestamps, source and optional expiries by subscription pseudonym. Counts can be entered manually or supplied by an external browser check. Deleting this file clears those notes. The agent API and MCP expose only the count and source. An explicit Codex redemption uses the native app-server for that slot. The Claude shortcut opens the fixed Usage page in your browser.
 
 Native Codex owns sign-in and token refresh. HotPl8 reads native identity information, including the account identity field in auth.json when available, without persisting its tokens. Legacy Claude warming/recovery reads credential-generation markers and deletes a cswap session credential copy; this remains experimental. Monitoring mode bypasses that path. In every mode, monitoring included, the collector also reads the date a Claude sign-in ends and keeps only that date: from cswap's stored copy, and for the active account from Claude Code's live credentials file, except on a Mac. Credentials are never included in release archives.
 
