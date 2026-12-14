@@ -170,7 +170,12 @@ fn record(directory: &Path, slot: &V, asked: &V, now: Dto) -> R<V> {
 }
 
 fn first_expiry(summary: &V) -> Option<Dto> {
-    summary.g("credits").ok()?.each().iter().filter_map(|row| Dto::of(&row.g("expiresAt").ok()?).ok()).min_by_key(|at| at.ticks)
+    // Expired Claude notes are projected with a zero count. Each Codex row
+    // represents one credit, with no per-row count.
+    summary.g("credits").ok()?.each().iter()
+        .filter(|row| count(row) != Some(0))
+        .filter_map(|row| Dto::of(&row.g("expiresAt").ok()?).ok())
+        .min_by_key(|at| at.ticks)
 }
 
 /// The agent interface projects the balance alone. It never forwards arbitrary
@@ -184,11 +189,28 @@ pub fn for_agent(slot: &V, claude: bool, now: Dto) -> Option<V> {
     Some(obj! {"source" => source, "availableCount" => count(&summary)?})
 }
 
-pub fn badge(slot: &V, now: Dto) -> Option<String> {
+#[derive(Default)]
+pub struct Badge {
+    pub text: String,
+    pub soon: bool,
+    pub compact: Option<String>,
+}
+
+// Show one unit, rounded down so the display never promises extra time.
+fn expiry_text(seconds: i64) -> String {
+    match seconds {
+        ..60 => "<1m".into(),
+        60..3600 => format!("{}m", seconds / 60),
+        3600..86400 => format!("{}h", seconds / 3600),
+        _ => format!("{}d", seconds / 86400),
+    }
+}
+
+pub fn badge(slot: &V, now: Dto) -> Option<Badge> {
     let summary = slot.g("bankedResets").ok()?;
     let n = count(&summary)?;
     let origin = summary.g("source").ok()?;
-    if let Some(source @ ("manual" | "browser")) = origin.as_str() {
+    let mut text = if let Some(source @ ("manual" | "browser")) = origin.as_str() {
         let mut parts = Vec::new();
         for row in summary.g("credits").ok()?.arr() {
             let kind = row.g("kind").ok()?;
@@ -196,17 +218,23 @@ pub fn badge(slot: &V, now: Dto) -> Option<String> {
             let num = count(&row)?;
             if num > 0 { parts.push(format!("{num} {kind}")); }
         }
-        return Some(format!("Resets: {} ({source})", if parts.is_empty() { "0".into() } else { parts.join(", ") }));
-    }
-    if slot.g("status").ok()?.as_str()? != "ok" || !fresh_timestamp(&slot.g("observedAt").ok()?, now).ok()? {
-        return None;
-    }
-    let suffix = match first_expiry(&summary) {
-        Some(at) if at.ticks <= now.ticks => return Some("Resets: refresh".to_owned()),
-        Some(at) => format!(" (exp {})", at.local().ok()?.month_day_hour_minute()),
-        None => String::new(),
+        format!("Resets: {} ({source})", if parts.is_empty() { "0".into() } else { parts.join(", ") })
+    } else {
+        if slot.g("status").ok()?.as_str()? != "ok" || !fresh_timestamp(&slot.g("observedAt").ok()?, now).ok()? {
+            return None;
+        }
+        format!("Resets: {n}")
     };
-    Some(format!("Resets: {n}{suffix}"))
+    if let Some(at) = first_expiry(&summary) {
+        if at.ticks <= now.ticks {
+            return Some(Badge { text: "Resets: refresh".into(), ..Badge::default() });
+        }
+        let seconds = at.since(now).total_seconds().floor() as i64;
+        let time = expiry_text(seconds);
+        text.push_str(&format!(" · exp {time}"));
+        return Some(Badge { text, soon: seconds < 86400, compact: Some(format!("{n}R exp {time}")) });
+    }
+    Some(Badge { text, ..Badge::default() })
 }
 
 pub fn answer(directory: &Path, asked: &V, machine: &crate::rule::Machine) -> R<V> {
@@ -274,6 +302,30 @@ mod tests {
     use crate::codex_read::tests::{answers, stand_in};
     use crate::rule::Machine;
     use std::fs;
+
+    #[test]
+    fn expiry_is_compact_and_never_rounds_up() {
+        for (seconds, text) in [(0, "<1m"), (59, "<1m"), (60, "1m"), (3599, "59m"),
+            (3600, "1h"), (86399, "23h"), (86400, "1d"), (60 * 86400, "60d")] {
+            assert_eq!(expiry_text(seconds), text);
+        }
+    }
+
+    #[test]
+    fn next_known_credit_counts_down_until_the_balance_needs_refresh() {
+        let now = noon();
+        let later = now.plus_seconds(60 * 86400).ok().unwrap().o();
+        let first = now.plus_seconds(120).ok().unwrap().o();
+        let bank = obj! {"source" => "codex", "availableCount" => 3, "credits" => vec![
+            obj! {"expiresAt" => later}, obj! {"expiresAt" => V::Null}, obj! {"expiresAt" => first}]};
+        let slot = obj! {"bankedResets" => bank, "status" => "ok", "observedAt" => now.o()};
+        let view = badge(&slot, now).unwrap();
+        assert_eq!(view.text, "Resets: 3 · exp 2m");
+        assert!(view.soon);
+        assert_eq!(badge(&slot, now.plus_seconds(61).ok().unwrap()).unwrap().text, "Resets: 3 · exp <1m");
+        assert_eq!(badge(&slot, now.plus_seconds(120).ok().unwrap()).unwrap().text, "Resets: refresh");
+        assert!(badge(&slot, now.plus_seconds(3600).ok().unwrap()).is_none());
+    }
 
     const LIMITS: &str = r#"reply {"rateLimits":{},"rateLimitResetCredits":{"availableCount":3,"credits":[
         {"id":"private-id","status":"available","resetType":"codexRateLimits","expiresAt":1900000000,"title":"private-title"},
@@ -358,7 +410,7 @@ mod tests {
         assert!(!dir.join(NOTES).exists());
         set(&inventory, "full", obj! {"setCount" => 0});
         let result = run(&dir, &request).ok().unwrap().g("accounts").ok().unwrap().arr();
-        assert_eq!(badge(&result[0], noon()).unwrap(), "Resets: 3 fable (browser)");
+        assert_eq!(badge(&result[0], noon()).unwrap().text, "Resets: 3 fable (browser)");
         let before = fs::read(dir.join(NOTES)).unwrap();
         set(&inventory, "fable", obj! {"setCount" => 0});
         assert!(run(&dir, &request).is_err());
@@ -381,6 +433,11 @@ mod tests {
         let item = obj! {"streamKey" => key};
         assert_eq!(count(&noted(&notes, &item, noon()).unwrap()), Some(3));
         assert_eq!(count(&noted(&notes, &item, noon().plus_seconds(60).ok().unwrap()).unwrap()), Some(1));
+        let slot = obj! {"bankedResets" => noted(&notes, &item, noon()).unwrap()};
+        assert_eq!(badge(&slot, noon()).unwrap().text, "Resets: 2 fable, 1 weekly (manual) · exp 1m");
+        let later = noon().plus_seconds(60).ok().unwrap();
+        let slot = obj! {"bankedResets" => noted(&notes, &item, later).unwrap()};
+        assert_eq!(badge(&slot, later).unwrap().text, "Resets: 1 weekly (manual)");
         assert!(noted(&notes, &obj! {"streamKey" => "b".repeat(64)}, noon()).is_none());
         set(&request, "setCount", (-1).into());
         assert!(run(&dir, &request).is_err());

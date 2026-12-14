@@ -742,6 +742,23 @@ impl Pass<'_> {
         Ok(Line { spans, live: None })
     }
 
+    fn reset_badge(&self, header: &mut Line, slot: &V, accent: Tone) {
+        let Some(reset) = crate::resets::badge(slot, self.now) else { return };
+        let tone = if reset.soon { Tone::Amber } else { accent };
+        let used: usize = header.spans.iter().map(|span| cells(&span.text)).sum();
+        let room = self.width.saturating_sub(2 + used); // both frame edges
+        if let Some(short) = reset.compact {
+            if cells(&reset.text) + 5 > room {
+                // Never truncate the unit of a countdown on a narrow terminal.
+                if cells(&short) + 1 <= room {
+                    header.spans.push(Span::new(format!(" {short}"), tone));
+                }
+                return;
+            }
+        }
+        header.spans.push(Span::new(format!("  ·  {}", reset.text), tone));
+    }
+
     fn heading(provider: &Provider, family: &str, count: usize) -> R<String> {
         let name = provider.name.s()?;
         let name = if name.is_empty() { family.to_string() } else { upper(&name)? };
@@ -806,9 +823,7 @@ impl Pass<'_> {
             }
             let mut header = Self::account(&name, &id.s()?, &badge, Tone::Peach, slot.g("active")?.t()? && !disabled)?;
             if !disabled {
-                if let Some(text) = crate::resets::badge(slot, now) {
-                    header.spans.push(Span::new(format!("  ·  {text}"), Tone::Peach));
-                }
+                self.reset_badge(&mut header, slot, Tone::Peach);
             }
             out.push(header);
             if disabled {
@@ -897,9 +912,7 @@ impl Pass<'_> {
             }
             let mut header = Self::account(&name, &id.s()?, &badge, Tone::Cyan, badge == "NEXT LAUNCH")?;
             if !disabled {
-                if let Some(text) = crate::resets::badge(&item, now) {
-                    header.spans.push(Span::new(format!("  ·  {text}"), Tone::Cyan));
-                }
+                self.reset_badge(&mut header, &item, Tone::Cyan);
             }
             out.push(header);
             if disabled {
@@ -1688,13 +1701,19 @@ pub mod tests {
 
     #[test]
     fn banked_resets_share_the_account_header_in_both_layouts() {
-        let status = with(FLEET, r#""id":"main""#, r#""id":"main","bankedResets":{"source":"codex","availableCount":2,"credits":[]}"#);
-        let status = of_account(&status, 1, r#""used5h":25"#, r#""used5h":25,"bankedResets":{"source":"manual","availableCount":1,"credits":[{"kind":"fable","availableCount":1}]}"#);
+        let status = with(FLEET, r#""id":"main""#, r#""id":"main","bankedResets":{"source":"codex","availableCount":2,"credits":[{"expiresAt":"2026-11-09T12:00:00Z"}]}"#);
+        let status = of_account(&status, 1, r#""used5h":25"#, r#""used5h":25,"bankedResets":{"source":"manual","availableCount":1,"credits":[{"kind":"fable","availableCount":1,"expiresAt":"2026-09-10T14:00:00Z"}]}"#);
         for height in [24, 60] {
             let text = page(&fleet_drawn(&status, FLEET_POLICY, &terminal(94, height)));
-            assert!(text.contains("Resets: 1 fable (manual)"), "{text}");
-            assert!(text.contains("Resets: 2"), "{text}");
+            assert!(text.contains("Resets: 1 fable (manual) · exp 2h"), "{text}");
+            assert!(text.contains("Resets: 2 · exp 60d"), "{text}");
         }
+        let narrow = fleet_drawn(&status, FLEET_POLICY, &terminal(48, 60));
+        let text = page(&narrow);
+        assert!(text.contains("1R exp 2h"), "{text}");
+        assert!(text.contains("2R exp 60d"), "{text}");
+        assert!(narrow.lines.iter().flat_map(|line| &line.spans)
+            .any(|span| span.text.contains("1R exp 2h") && span.tone == Tone::Amber));
     }
 
     #[test]

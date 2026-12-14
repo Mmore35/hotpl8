@@ -33,6 +33,8 @@ Q, Escape, and Ctrl+C exit the dashboard. Space **freezes the view**, not the co
 
 The **Resets** count beside an account tells you how many one-time resets you can save for later. The countdown alongside each usage bar still shows its scheduled refill. A missing balance means unknown. Neither a low percentage nor a switch can spend a reset, and the balance never changes account ranking.
 
+Beside the count, `exp 2h` means the earliest known saved reset expires in about two hours. The dashboard rounds down to whole days, hours or minutes and shows `<1m` in the last minute. The reset count turns amber with less than a day left. On narrow screens, `2R exp 2h` means two resets with the first known expiry in about two hours. If no expiry is known, only the balance appears. Use `hotpl8 resets` for individual dates. The countdown uses cached data and makes no extra requests.
+
 ### Codex
 
 **Experimental.** Balance detection and redemption have been tested with a simulated provider. Live behavior may vary by CLI version and subscription.
