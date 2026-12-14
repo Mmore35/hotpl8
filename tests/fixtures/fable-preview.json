@@ -1,0 +1,37 @@
+{
+  "claim": "A spent Fable allowance leaves weekly work available and only the read-only Fable preview prefers the second subscription.",
+  "ticks": {
+    "count": 2,
+    "policy": {
+      "schemaVersion": 2, "prefer": [1, 2], "reserve": [], "order": "soonest-reset", "pattern": "even",
+      "margin5h": 10, "margin7d": 20, "hysteresis": 10, "historyEnabled": true
+    },
+    "cswap": {
+      "schemaVersion": 1, "activeAccountNumber": 1,
+      "accounts": [
+        { "number": 1, "email": "one@example.invalid", "usageStatus": "ok", "usageAgeSeconds": 30,
+          "usage": {
+            "fiveHour": { "pct": 20, "resetsAt": "@now+1h" }, "sevenDay": { "pct": 46, "resetsAt": "@now+2d" },
+            "scoped": [{ "name": "Fable", "pct": 100, "resetsAt": "@now+2d" }]
+          }
+        },
+        { "number": 2, "email": "two@example.invalid", "usageStatus": "ok", "usageAgeSeconds": 30,
+          "usage": {
+            "fiveHour": { "pct": 10, "resetsAt": "@now+4h" }, "sevenDay": { "pct": 30, "resetsAt": "@now+4d" },
+            "scoped": [{ "name": "Fable", "pct": 24, "resetsAt": "@now+4d" }]
+          }
+        }
+      ]
+    }
+  },
+  "steps": [{ "name": "fresh", "at": "+1m" }, { "name": "late", "at": "+20m" }],
+  "checks": [
+    { "name": "machine account stays put", "step": "ticks", "capture": "tick2-status", "json": "active", "candidate": "1", "baseline": "1" },
+    { "name": "only passive reads", "step": "ticks", "capture": "cswap-calls", "match": "^(cswap list --json\\n?)+$", "candidate": true, "baseline": true },
+    { "name": "independent weekly and Fable balances", "step": "fresh", "capture": "watch-100x26-plain", "text": "54%  Fable 0%", "candidate": true, "baseline": false },
+    { "name": "compact view", "step": "fresh", "capture": "watch-80x24-plain", "text": "70%  Fable 76%", "candidate": true, "baseline": false },
+    { "name": "preview selects the second account", "step": "fresh", "capture": "status-json", "json": "scopePreviews.claude.Fable.slot", "candidate": "2", "baseline": "(missing)" },
+    { "name": "no automatic action", "step": "fresh", "capture": "status-json", "json": "scopePreviews.claude.Fable.actionPermitted", "candidate": "false", "baseline": "(missing)" },
+    { "name": "old readings are unknown", "step": "late", "capture": "watch-100x26-plain", "text": "Fable ?", "candidate": true, "baseline": false }
+  ]
+}

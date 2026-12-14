@@ -14,8 +14,9 @@ use crate::pause::pause;
 use crate::ps::*;
 use crate::registry::{configured_providers, copy, provider_in_use, provider_state_directory, provider_view};
 use crate::replay::replay;
+use crate::scoped::{self, Allowance, FABLE};
 use crate::time::Dto;
-use crate::{cat, hash, obj};
+use crate::{cat, obj};
 
 /// Get-Hotpl8Health
 pub fn health(collector: &V, now: Dto, provider: &str) -> R<String> {
@@ -181,7 +182,9 @@ pub fn format_status(status: &V, policy: &V, state_directory: &Path, now: Dto) -
                     _ => format!("5h {} | ", remaining_text(&account.g("used5h")?)?),
                 };
                 let weekly = remaining_text(&account.g("used7d")?)?;
-                lines.push(safe_text(&cat!("  ", account.g("label")?, " [", account.g("slot")?, "] ", five_hour, "7d ", weekly, " | ", account.g("status")?)));
+                let scope = scoped::allowance(&account, &view.g("policy")?, FABLE, now)?;
+                let extra = if scope == Allowance::Absent { String::new() } else { format!(" | {FABLE} {} remaining", scope.label()) };
+                lines.push(safe_text(&cat!("  ", account.g("label")?, " [", account.g("slot")?, "] ", five_hour, "7d ", weekly, extra, " | ", account.g("status")?)));
                 if let Some(reset) = crate::resets::badge(&account, now) {
                     lines.push(format!("    {}", reset.text));
                 }
@@ -249,6 +252,24 @@ pub fn format_explanation(snapshot: &V, now: Dto, with_overview: bool) -> R<Vec<
     if decision.t()? {
         decision_lines(&mut lines, "Claude", &decision)?;
     }
+    for (provider, scopes) in snapshot.g("scopePreviews")?.props()? {
+        for (scope, preview) in scopes.props()? {
+            let target = preview.g("slot")?;
+            let answer = if target.t()? {
+                cat!("slot ", target, " (", scoped::percent(preview.g("remainingPercent")?.dbl()?), " left)")
+            } else {
+                let mut why = preview.g("reason")?.s()?.replace('_', " ");
+                if preview.g("resetAt")?.t()? {
+                    why += &format!(", check again {}", Dto::of(&preview.g("resetAt")?)?.local()?.month_day_time());
+                }
+                why
+            };
+            lines.push(format!("{provider} {scope} preview only: {answer}. Claude uses the machine login."));
+            for row in preview.g("accounts")?.each() {
+                lines.push(cat!("  slot ", row.g("slot")?, ": ", row.g("reason")?.s()?.replace('_', " ")));
+            }
+        }
+    }
     let codex = snapshot.path(&["providers", "codex"])?;
     for (name, c) in codex.g("critical")?.props()? {
         if c.g("active")?.t()? {
@@ -298,6 +319,28 @@ fn add_native_insights(family: &str, snapshot: &V, policy: &V, directory: &Path,
             continue;
         }
         slot.add_member("forecast", V::Null, true)?;
+        // Remember only the expectation across a gap in the same subscription.
+        // A reused slot cannot inherit the old identity's allowance.
+        let stream = slot.g("streamKey")?;
+        if stream.t()? {
+            match scoped::allowance(&slot, policy, FABLE, now)? {
+                Allowance::Absent => {
+                    for old in previous.g("slots")?.each() {
+                        if old.g("streamKey")?.ceq(&stream)? && scoped::allowance(&old, &V::Null, FABLE, now)? != Allowance::Absent {
+                            slot.add_member("expectedScopes", vec![V::s_of(FABLE)].into(), true)?;
+                            break;
+                        }
+                    }
+                }
+                Allowance::Known { used, reset } if keeps_history => {
+                    new_samples.push(obj! {
+                        "key" => cat!("claude/", stream, "/scoped/", FABLE),
+                        "observedAt" => slot.g("observedAt")?, "resetAt" => reset.utc().o(), "used" => V::Dbl(used),
+                    });
+                }
+                _ => {}
+            }
+        }
         if !quiet(&slot, now)? || !slot.g("observedAt")?.t()? {
             continue;
         }
@@ -305,7 +348,7 @@ fn add_native_insights(family: &str, snapshot: &V, policy: &V, directory: &Path,
         let f = forecast(&slot.g("used7d")?, &slot.g("reset7d")?, &slot.g("observedAt")?, 10080, now, &samples_of(&key)?)?;
         slot.add_member("forecast", f.clone(), true)?;
         if f.t()? {
-            new_samples.push(hash! {"key" => key.as_str(), "observedAt" => slot.g("observedAt")?, "resetAt" => slot.g("reset7d")?, "used" => slot.g("used7d")?});
+            new_samples.push(obj! {"key" => key.as_str(), "observedAt" => slot.g("observedAt")?, "resetAt" => slot.g("reset7d")?, "used" => slot.g("used7d")?});
         }
     }
     for slot in snapshot.path(&["providers", "codex", "slots"])?.arr() {
@@ -326,7 +369,7 @@ fn add_native_insights(family: &str, snapshot: &V, policy: &V, directory: &Path,
             let f = forecast(&window.g("usedPercent")?, &reset, &slot.g("observedAt")?, 10080, now, &samples_of(&key)?)?;
             bucket.add_member("forecast", f.clone(), true)?;
             if f.t()? {
-                new_samples.push(hash! {"key" => key.as_str(), "observedAt" => slot.g("observedAt")?, "resetAt" => reset, "used" => window.g("usedPercent")?});
+                new_samples.push(obj! {"key" => key.as_str(), "observedAt" => slot.g("observedAt")?, "resetAt" => reset, "used" => window.g("usedPercent")?});
             }
         }
     }
@@ -507,6 +550,43 @@ mod tests {
         let shown = said("Claude", "[1]", one);
         assert!(shown[0].starts_with("Claude: active slot"), "{shown:?}");
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn scope_history_is_optional_and_missing_readings_follow_only_the_same_subscription() {
+        set_core(false);
+        crate::display::packaged_data(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+        let directory = crate::files::tests::scratch("scope-history");
+        let file = directory.join("usage-history.json");
+        let now = Dto::parse("2026-09-12T12:00:00Z").ok().unwrap();
+        let policy = parse(r#"{"schemaVersion":2,"prefer":[1],"historyEnabled":false}"#, "").ok().unwrap();
+        let snapshot = |stream: &str| obj! {
+            "generatedAt" => now.o(), "active" => 1,
+            "slots" => vec![obj! {"slot" => 1, "status" => "ok", "fresh" => true,
+                "streamKey" => stream, "observedAt" => now.o(), "limit5h" => "none",
+                "used7d" => 33, "reset7d" => "2026-09-16T12:00:00Z"}],
+        };
+        let reading = snapshot("work");
+        let first = |v: &V| v.g("slots").ok().unwrap().arr()[0].clone();
+        first(&reading).add_member("scoped", vec![obj! {"name" => FABLE, "pct" => 2, "resetsAt" => "2026-09-18T12:00:00Z"}].into(), false).ok().unwrap();
+        add_insights(&reading, &policy, &directory, &V::Null, now).ok().unwrap();
+        assert!(!file.exists());
+        policy.set("historyEnabled", true.into()).ok().unwrap();
+        for _ in 0..2 {
+            add_insights(&reading, &policy, &directory, &V::Null, now).ok().unwrap();
+        }
+        let samples = json::read_or_null(&file).g("samples").ok().unwrap().each();
+        assert_eq!(samples.len(), 2);
+        for name in ["claude/work/scoped/Fable", "claude/work/10080"] {
+            assert!(samples.iter().any(|v| v.g("key").ok().unwrap().as_str() == Some(name)));
+        }
+        let missing = snapshot("work");
+        add_insights(&missing, &policy, &directory, &reading, now).ok().unwrap();
+        assert_eq!(scoped::allowance(&first(&missing), &policy, FABLE, now).ok(), Some(Allowance::Unknown));
+        let another = snapshot("another");
+        add_insights(&another, &policy, &directory, &missing, now).ok().unwrap();
+        assert_eq!(scoped::allowance(&first(&another), &policy, FABLE, now).ok(), Some(Allowance::Absent));
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
