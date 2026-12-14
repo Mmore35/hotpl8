@@ -266,6 +266,21 @@ test("T3's thread options are passed to native when it opens, resumes or forks a
   }
   h.bridge.close();
 });
+// A T3 thread with background compaction also sends these two (T3's own constant).
+const t3CompactingThreadConfig = () => ({ ...t3ThreadConfig(), 'features.async_compaction': true, suppress_unstable_features_warning: true });
+test("T3's background compaction options are passed to native when it opens or resumes a thread", async () => {
+  const h = harness(); await opened(h);
+  let id = 70;
+  for (const method of ['thread/start', 'thread/resume']) {
+    const params = { cwd: 'fixture', model: 'fixture-model', config: t3CompactingThreadConfig(), ...(method === 'thread/start' ? {} : { threadId: 't' }) };
+    const sent = h.client.length;
+    await h.bridge.client({ id: ++id, method, params });
+    assert.equal(h.client.length, sent, `${method} was refused: ${JSON.stringify(h.client.at(-1))}`);
+    assert.equal(h.native.at(-1).method, method);
+    assert.deepEqual(h.native.at(-1).params.config, t3CompactingThreadConfig());
+  }
+  h.bridge.close();
+});
 test('thread options still cannot move the provider, the sign-in, the home or what the shell is given', async () => {
   const h = harness(); await opened(h);
   let id = 40;
@@ -278,6 +293,7 @@ test('thread options still cannot move the provider, the sign-in, the home or wh
     { 'shell_environment_policy.inherit': 'all' }, { shell_environment_policy: { set: {} } }, { 'shell_environment_policy.set': {} },
     { '': true }, { '.tools': true }, { 'mcp_servers.': {} },
     { 'features.secret_auth_storage': true }, { 'features.system_proxy_fallback': true }, { features: { concurrent_reasoning_summaries: true } },
+    { features: { async_compaction: true } }, { 'features.async_compaction.fixture': true }, { 'suppress_unstable_features_warning.fixture': true },
     { 'tools.web_search': true }, { tools: { update_plan: { enabled: true } } }, { 'skills.config': [] }
   ]) {
     await h.bridge.client({ id: ++id, method: 'thread/start', params: { cwd: 'fixture', config } });

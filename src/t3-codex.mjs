@@ -51,9 +51,11 @@ export function assertConfig(config = {}) {
 // whole families such as `features.*` also hold settings that reach the sign-in's storage
 // or the connection to the provider. MCP servers were already accepted whole, so a dotted
 // `mcp_servers.<name>...` is too. The shell is given only the variable that names T3's thread.
+// A thread with background compaction also sends `features.async_compaction` and
+// `suppress_unstable_features_warning`.
 const threadConfig = new Set(['model_reasoning_effort', 'model_reasoning_summary', 'service_tier', 'mcp_servers',
   'mcp_optional_startup_grace_ms', 'tools.update_plan.enabled', 'features.concurrent_reasoning_summaries', 'skills',
-  'shell_environment_policy.set.T3CODE_THREAD_ID']);
+  'shell_environment_policy.set.T3CODE_THREAD_ID', 'features.async_compaction', 'suppress_unstable_features_warning']);
 export function assertThreadConfig(config) {
   if (config === undefined || config === null) return;
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw error('routing_config_conflict');
