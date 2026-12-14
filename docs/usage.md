@@ -7,6 +7,8 @@ The `hotpl8` commands and what each does, from the cached dashboard to account e
 | `hotpl8` / `watch` | Show cached dashboard; no quota calls or prompts. |
 | `status` | Print cached readings; warn when the snapshot is stale. |
 | `status -AsJson` | Local structured snapshot; may contain private labels. |
+| `auto ["prompt"]` | Start a new Claude Code or Codex session in this directory using the selected provider's defaults. |
+| `auto -DryRun [-AsJson] [-ExcludeProvider ID]` | Read a cached recommendation without launching either CLI. |
 | `resets [-AsJson]` | Show [banked resets](#banked-resets) by account, including known expiration dates. Reads the cache. |
 | `refresh` | Collect quotas without switching, warming, or recovery prompts. Fail if collection is incomplete. |
 | `tick` | Collect and apply actions explicitly allowed by policy; monitoring mode still prevents actions. |
@@ -72,6 +74,23 @@ An optional external browser check can supply all four counts together. HotPl8 l
 To suspend all automatic actions, set policy mode to monitor. The legacy hold.json lease suppresses switching only, expires automatically, and does not stop warming or probing. Never interpret a hold as a general automation pause.
 
 Doctor prints setup and dependency guidance in human mode. With an enrolled account it also prints one line for automatic continue: on or off, whether Claude's hook is present, and when a continue was last sent. Its `-AsJson` fields and exit status retain the existing contract: exit zero means the policy is valid, not that native login or every quota reading is healthy. The dashboard is a cached view; its timestamp describes the last collection. Use refresh for a new reading or opt into scheduled collection.
+
+## Auto routing
+
+```powershell
+hotpl8 auto
+hotpl8 auto "Find the failing test"
+hotpl8 auto -DryRun -AsJson
+hotpl8 auto -DryRun -AsJson -ExcludeProvider claude
+```
+
+Each configured provider nominates an account under existing policy, including freshness, holds and margins. Claude participates only when the selected account is already active. A new Codex session has no previous account, so an active selection hold rules out Codex. Auto compares work accounts before reserves, normal before critical, then higher estimated available percentage. Ties go to the first provider ID in alphabetical order.
+
+The percentage applies the dashboard's **Available now** calculation to the selected account alone. Weekly and model limits can cap the current window. Equal percentages across providers can represent different amounts of work. A recommendation reserves no quota.
+
+JSON includes `provider`, `family`, `slot`, `availablePercent`, `reason`, `automationPaused` and `monitorOnly`. With no eligible account, a JSON dry run succeeds with a null provider and reason `no_eligible_account`. An invalid policy or missing snapshot exits nonzero. Automated callers should honor the pause and monitor flags. A dry run can exclude a provider that just failed while its cached usage still looks healthy.
+
+An explicit launch validates the selected Codex account through the ordinary automatic launcher or checks the native Claude subscription login against the active account. A changed account stops the launch. Auto never switches the global Claude login, resumes a thread or resends a prompt. It accepts one optional prompt and passes through the CLI's exit code. Use the provider-specific command for native options or resume.
 
 ## Account operations
 

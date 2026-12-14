@@ -301,6 +301,34 @@ export async function main(config, args) {
         self.assertEqual(d.read(self.root / "current.json")["sha"], B)
 
     @unittest.skipUnless(os.name == "nt", "Windows T3 delivery")
+    def test_t3_provider_label_is_not_ownership_but_other_edits_still_stop_delivery(self):
+        # T3, or its owner, can give a managed provider a label (displayName) after
+        # setup recorded the entry. The label is how the picker names it, not which
+        # program T3 starts: delivery stays current and leaves the label alone.
+        self.t3_fixture()
+        self.assertEqual(d.update(self.root, self.github)["state"], "current")
+        settings = d.read(self.settings_path)
+        settings["providerInstances"]["hotpl8-codex"]["displayName"] = "Codex"
+        d.write(self.settings_path, settings)
+        before = self.settings_path.read_bytes()
+        status = d.update(self.root, self.github)
+        self.assertEqual((status["state"], status.get("reason")), ("current", None))
+        self.assertEqual(self.settings_path.read_bytes(), before)
+        # A label changed again, then a new release: it is still delivered.
+        settings["providerInstances"]["hotpl8-codex"]["displayName"] = "My Codex"
+        d.write(self.settings_path, settings)
+        self.make_t3_package(C)
+        self.github.sha = C
+        self.assertEqual(d.update(self.root, self.github)["state"], "current")
+        self.assertEqual(self.t3_probe(), C)
+        # Any other edit to the entry is still the owner's to reconcile.
+        settings["providerInstances"]["hotpl8-codex"]["config"]["launchArgs"] = "--fixture"
+        d.write(self.settings_path, settings)
+        status = d.update(self.root, self.github)
+        self.assertEqual(status["state"], "error")
+        self.assertIn("ownership changed", status["reason"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows T3 delivery")
     def test_t3_removed_provider_does_not_get_reinstalled(self):
         self.t3_fixture()
         settings = d.read(self.settings_path)
@@ -413,6 +441,29 @@ export async function main(config, args) {
         with self.assertRaises(d.DeliveryError) as caught:
             d.invoke_adapter(macos, release, "preflight", self.root)
         self.assertEqual(str(caught.exception), "This operation requires macOS")
+
+    @unittest.skipUnless(os.name == "nt", "Windows PowerShell adapter")
+    def test_adapter_builds_its_own_module_path_when_started_from_powershell_7(self):
+        # PowerShell 7 puts its own module folders first in PSModulePath. Windows PowerShell
+        # 5.1 started with that path finds 7's Microsoft.PowerShell.Utility before its own,
+        # cannot load it, and loses Get-FileHash: `hotpl8 delivery` typed in a PowerShell 7
+        # window answered only "Command failed: powershell.exe". A stand-in module that
+        # 5.1 refuses in the same way plays PowerShell 7's here.
+        modules = Path(self.tmp.name) / "pwsh7 modules"
+        utility = modules / "Microsoft.PowerShell.Utility"
+        utility.mkdir(parents=True)
+        (utility / "Microsoft.PowerShell.Utility.psd1").write_text(
+            "@{ ModuleVersion = '7.0.0.0'; PowerShellVersion = '7.0'; CmdletsToExport = @('Get-FileHash') }\n", encoding="utf-8")
+        release = self.root / "releases" / B
+        release.mkdir(parents=True)
+        (release / "adapter.ps1").write_text(
+            "param($Operation, $InstallDirectory, $ReleaseDirectory, $StateDirectory)\n"
+            "$ErrorActionPreference = 'Stop'\n"
+            "(Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.Length\n", encoding="utf-8")
+        inherited = str(modules) + os.pathsep + str(Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/Modules")
+        with patch.dict(os.environ, {"PSModulePath": inherited}):
+            self.assertEqual(d.invoke_adapter(self.config, release, "components", self.root).strip(), b"64")
+            self.assertEqual(os.environ["PSModulePath"], inherited)
 
     def test_failed_ci_never_changes_pointer(self):
         self.github.fail = True
@@ -750,6 +801,15 @@ export async function main(config, args) {
         self.assertEqual(len(backups), 1)
         self.assertEqual((backups[0] / "original.txt").read_text(), "retained")
         self.assertEqual(d.read(self.state / "ledger.json"), {"request": 42})
+        # Auto, like a native session, can run during maintenance. A provider's
+        # exit 75 must reach the caller without a second attempt.
+        (release / "hotpl8.ps1").write_text(
+            "$seen=Join-Path $env:HOTPL8_STATE_DIRECTORY 'started'\n"
+            "if(Test-Path -LiteralPath $seen){exit 9}\n"
+            "[IO.File]::WriteAllText($seen,'once')\nexit 75\n")
+        with d.lock(self.root / "runtime.lock"):
+            result = launch([ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(self.root / "app/hotpl8.ps1"), "auto"])
+        self.assertEqual(result.returncode, 75, result.stderr.decode(errors="replace"))
         # A display exits with 75 after a generation change. The stable launcher
         # must hand off in the same console, retaining the requested command.
         next_release = self.root / "releases" / C
