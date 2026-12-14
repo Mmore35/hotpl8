@@ -15,6 +15,22 @@ hotpl8 explain
 
 Native account directories must already be independently signed in. Codex enrollment checks existing homes for duplicate subscriptions before saving. Failed verification or cancellation preserves existing policy. `hotpl8 capabilities -AsJson` distinguishes installed tools, enrolled accounts, fresh quota evidence and experimental capabilities. It is an offline report; an installed CLI is not proof of authentication.
 
+## Fable preview
+
+`hotpl8 status` shows remaining Fable allowance next to weekly usage.
+`hotpl8 explain` lists the hypothetical choice and each account's
+eligibility. The JSON forms expose `scopePreviews.<provider>.Fable`
+when applicable. The slot is null if no candidate qualifies and
+`actionPermitted` is always false. A reset shown for an unavailable
+choice is the earliest expected recheck, subject to a new observation.
+
+Among eligible accounts in the same tier, the preview prefers the higher
+Fable percentage and breaks ties with the ordinary policy. Percentages
+compare fractions of each plan and cannot predict a number of requests.
+Explicit `claudeModels` constraints still apply to every model. A Fable
+reading by itself never enables that setting. Claude continues using the
+machine login. Codex keeps its existing default meter.
+
 ## Account controls and pause
 
 ```powershell

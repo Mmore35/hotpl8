@@ -35,6 +35,8 @@ Q, Escape, and Ctrl+C exit the dashboard. Space **freezes the view**, not the co
 
 The **Resets** count beside an account tells you how many one-time resets you can save for later. The countdown alongside each usage bar still shows its scheduled refill. A missing balance means unknown. Neither a low percentage nor a switch can spend a reset, and the balance never changes account ranking.
 
+Beside the count, `exp 2h` means the earliest known saved reset expires in about two hours. The dashboard rounds down to whole days, hours or minutes and shows `<1m` in the last minute. The reset count turns amber with less than a day left. On narrow screens, `2R exp 2h` means two resets with the first known expiry in about two hours. If no expiry is known, only the balance appears. Use `hotpl8 resets` for individual dates. The countdown uses cached data and makes no extra requests.
+
 ### Codex
 
 **Experimental.** Balance detection and redemption have been tested with a simulated provider. Live behavior may vary by CLI version and subscription.
@@ -97,6 +99,20 @@ The 0.2 source candidate adds `setup [-Interactive]`, `accounts`, `park`/`unpark
 ## Provider overview
 
 The title bar states whether HotPl8 will switch accounts on its own (`auto-switch on`, `off`, `paused` or `held`, as the collector last applied it) and shows `warming on` only when warming runs. The dashboard opens with one **Available now** bar per provider; account problems appear on each account's own row. Solid fill estimates usable allowance across current limits; the patterned extension shows the first positive refill within 24 hours, with its countdown on the right. A refill further out appears as text without a pattern. Weekly remaining is supporting text; Spark is excluded. Arrow/Page keys scroll account details below the fixed overview; Home/End select the first/last detail page. Space freezes the view only. Resize to at least 48 columns and 15 rows. [Meaning, estimates, unknown readings and reserves](provider-overview.md).
+
+### Fable allowance
+
+When Claude reports a Fable limit, the thin purple line along the bottom
+of the 7d bar shows how much of **that allowance** remains. The solid fill
+still shows the week. For example, 46% of the week and 77% of Fable can
+remain at the same time. Both constrain Fable work. Neither adds to the
+other. A different reset appears in the expanded account details.
+
+The number stays visible in narrow and plain displays. `Fable ?` means
+HotPl8 needs a fresh, unambiguous reading. `Fable 0%` means confirmed
+exhaustion. Open `hotpl8 explain` for a read-only account comparison.
+The proposed Fable account can differ from the active login. This preview
+cannot move a conversation, change a model or send a prompt.
 
 ## Capacity and mascot commands
 

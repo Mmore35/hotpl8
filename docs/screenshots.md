@@ -2,7 +2,10 @@
 
 How to regenerate the documentation screenshots from fictional data with the production frame renderer.
 
-`operations.png` uses the optional operations fixture: collector health, weekly pace, an unconfirmed warm receipt and work-hour blocking. Like the primary dashboard image, it is rendered from fictional data through the production frame renderer.
+`operations.png` uses the operations fixture for collector health, weekly pace,
+an unconfirmed warm receipt and work-hour blocking. Everyday has 46% of the
+week and 77% of Fable left, so the purple line extends past the weekly fill.
+Reserve has 83% of the week left and no Fable. Both are fictional accounts.
 
 From the repository root, on Windows with Windows PowerShell 5.1 and Consolas, with the compiled reader built:
 
