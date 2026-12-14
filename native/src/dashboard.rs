@@ -712,7 +712,7 @@ impl Pass<'_> {
             if let Some(notice) = sign_in_notice(&slot.g("signInEndsAt")?, now)? {
                 let label = slot.g("label")?;
                 let name = if label.t()? { label.s()? } else { cat!("Slot ", slot.g("slot")?) };
-                out.push(row(format!("  ! {name} {notice}  ·  hotpl8 add -Provider claude"), Tone::Amber));
+                out.push(row(format!("  ! {name} {notice}  ·  hotpl8 renew"), Tone::Amber));
             }
         }
         for account in filter(&readable, |account| Ok(account.t()? && account.g("slot")?.t()?))? {
@@ -804,7 +804,13 @@ impl Pass<'_> {
             if detected {
                 badge = cat!(badge, " · ", plan.g("label")?);
             }
-            out.push(Self::account(&name, &id.s()?, &badge, Tone::Peach, slot.g("active")?.t()? && !disabled)?);
+            let mut header = Self::account(&name, &id.s()?, &badge, Tone::Peach, slot.g("active")?.t()? && !disabled)?;
+            if !disabled {
+                if let Some(text) = crate::resets::badge(slot, now) {
+                    header.spans.push(Span::new(format!("  ·  {text}"), Tone::Peach));
+                }
+            }
+            out.push(header);
             if disabled {
                 continue;
             }
@@ -889,7 +895,13 @@ impl Pass<'_> {
             if disabled {
                 badge = "DISABLED".to_string();
             }
-            out.push(Self::account(&name, &id.s()?, &badge, Tone::Cyan, badge == "NEXT LAUNCH")?);
+            let mut header = Self::account(&name, &id.s()?, &badge, Tone::Cyan, badge == "NEXT LAUNCH")?;
+            if !disabled {
+                if let Some(text) = crate::resets::badge(&item, now) {
+                    header.spans.push(Span::new(format!("  ·  {text}"), Tone::Cyan));
+                }
+            }
+            out.push(header);
             if disabled {
                 continue;
             }
@@ -1327,9 +1339,9 @@ pub mod tests {
         let expected = vec![
             "╭╮".to_owned(),
             across(100, "  hotpl8  ·  nyan   ○ auto-switch off", "read 42s ago"),
-            r#"  ~~~~~~[::::] /\_/\"#.to_owned(),
-            "  ~~~~~~[::::]( o.o )  hotpl8 / nyan".to_owned(),
-            r#"         "  "  " ""#.to_owned(),
+            "  *    ~\\_..__ /\\_/\\".to_owned(),
+            "  =====(  ||  (=^.^=)  hotpl8 / nyan".to_owned(),
+            "     +  (_/--o(_/  *".to_owned(),
             "├┤".to_owned(),
             "  CLAUDE".to_owned(),
             "  [█████████████████████████████████████▍▒▒]  ~94% now  +6% in 1h 23m   7d 77%".to_owned(),
@@ -1672,6 +1684,17 @@ pub mod tests {
     /// Whether two rules follow each other anywhere in the frame.
     fn doubled_rule(frame: &Frame) -> bool {
         rows(frame).windows(2).any(|pair| pair[0] == "├┤" && pair[1] == "├┤")
+    }
+
+    #[test]
+    fn banked_resets_share_the_account_header_in_both_layouts() {
+        let status = with(FLEET, r#""id":"main""#, r#""id":"main","bankedResets":{"source":"codex","availableCount":2,"credits":[]}"#);
+        let status = of_account(&status, 1, r#""used5h":25"#, r#""used5h":25,"bankedResets":{"source":"manual","availableCount":1,"credits":[{"kind":"fable","availableCount":1}]}"#);
+        for height in [24, 60] {
+            let text = page(&fleet_drawn(&status, FLEET_POLICY, &terminal(94, height)));
+            assert!(text.contains("Resets: 1 fable (manual)"), "{text}");
+            assert!(text.contains("Resets: 2"), "{text}");
+        }
     }
 
     #[test]
@@ -2070,9 +2093,9 @@ pub mod tests {
         assert!(!shown(FLEET).contains("sign-in"));
         assert!(!shown(&ending("2026-09-20")).contains("sign-in"));
         let near = fleet_drawn(&ending("2026-09-13"), FLEET_POLICY, &terminal(100, 100));
-        let warned = near.lines.iter().flat_map(|line| &line.spans).find(|span| span.text.contains("Claude 1 sign-in ends in 3d  ·  hotpl8 add -Provider claude"));
+        let warned = near.lines.iter().flat_map(|line| &line.spans).find(|span| span.text.contains("Claude 1 sign-in ends in 3d  ·  hotpl8 renew"));
         assert_eq!(warned.map(|span| span.tone), Some(Tone::Amber), "{}", page(&near));
-        assert!(shown(&ending("2026-09-09")).contains("Claude 1 sign-in ended  ·  hotpl8 add -Provider claude"));
+        assert!(shown(&ending("2026-09-09")).contains("Claude 1 sign-in ended  ·  hotpl8 renew"));
     }
 
     #[test]

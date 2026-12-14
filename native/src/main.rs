@@ -52,6 +52,7 @@ mod recorded;
 mod registry;
 mod replay;
 mod request;
+mod resets;
 mod route;
 mod rule;
 mod runtime;
