@@ -301,6 +301,7 @@ The provider bar is compute usable right now, pooled across accounts. Sizes are 
 | Which accounts a wake reads and in what order: the one attempted longest ago first, none that is disabled or backing off, none once the wake's time is spent, a busy home asked again inside it | Preserve | |
 | What was last read is kept when a read fails. A record follows the sign-in it was read from, and one that is not this home's starts over. One subscription in two homes is not counted twice | Preserve | |
 | The recommendation for each meter, the hold and the meter asked for | Preserve | The selection rules were already the program's, for `status` |
+| After all reads, one clock reading governs the hold, each meter's choice, critical state and eligibility reasons | Fix | Each slot keeps its own observation time. A changed choice records the decision time. An unchanged choice keeps its original time. |
 | `codex-state.json`, `codex-observations.jsonl` cut back to its last lines, and the provider's part of `status.json` | Preserve | Compared as data with the PowerShell collection before it was deleted |
 | The Codex program used: the one named; then the one HotPl8's setup installed; then the first `codex.exe` on `PATH`; then the single native program inside the package a `codex` command on `PATH` belongs to; then, off Windows, `codex` on `PATH`. A named script is `native_codex_required`, and none found is `codex_missing` | Preserve | See the differences for the bounds of the search |
 | `-CodexExecutable` on `tick.ps1`, and `--codex` on `collect` | Preserve | |

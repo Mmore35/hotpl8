@@ -277,7 +277,7 @@ pub fn collect(c: &Collection) -> R<V> {
     let state_path = c.state.join("codex-state.json");
     let state = json::read_or_null(&state_path);
     let Some(directory) = c.state.to_str() else { return unreadable() };
-    let now = (c.clock)()?.utc();
+    let started = (c.clock)()?.utc();
     // Oldest attempt first, so a slow large fleet cannot starve its last accounts. One
     // never attempted comes before all, and accounts attempted together keep their order.
     let mut queue = policy.g("slots")?.arr();
@@ -300,7 +300,7 @@ pub fn collect(c: &Collection) -> R<V> {
             unread("disabled")
         } else if (c.elapsed)() >= BUDGET_MS {
             unread("collection_budget")
-        } else if instant(&member(&old, "retryAfter")).is_some_and(|retry| retry.ticks > now.ticks) {
+        } else if instant(&member(&old, "retryAfter")).is_some_and(|retry| retry.ticks > started.ticks) {
             unread("backoff")
         } else {
             read_within(c, &home)
@@ -401,7 +401,9 @@ pub fn collect(c: &Collection) -> R<V> {
             None => first.push((identity.to_string(), slot)),
         }
     }
-    let hold = match automation::hold(c.control, (c.clock)()?) {
+    // Judge every meter and explain its choice at the same instant, after all reads.
+    let now = (c.clock)()?.utc();
+    let hold = match automation::hold(c.control, now) {
         Some(hold) => obj! {"until" => hold.until.o(), "reason" => hold.reason},
         None => V::Null,
     };
@@ -412,7 +414,7 @@ pub fn collect(c: &Collection) -> R<V> {
     for meter in METERS {
         let prior = member(&member(c.previous, "recommendations"), meter);
         let state = member(&member(c.previous, "critical"), meter);
-        let selected = select_codex_slot(&slots, policy, meter, &prior.s()?, &hold, (c.clock)()?.utc(), &state)?;
+        let selected = select_codex_slot(&slots, policy, meter, &prior.s()?, &hold, now, &state)?;
         let decision = critical_decision(&capacity_accounts(&snapshot, policy, "codex", now, meter, false)?, policy, &prior.s()?, &state, now)?;
         decision.set("selected", selected.clone())?;
         if selected.ne(&prior)? {
@@ -706,6 +708,32 @@ mod tests {
         let second = lab.collect(&policy, &first, &|home, _| account(of(home), "plus", 10));
         assert_eq!(at(&second, &["critical", "codex", "selectedAt"]), format!(r#""{NOON}""#));
         assert_eq!(std::fs::read_to_string(lab.directory.join("codex-observations.jsonl")).unwrap().lines().count(), 2);
+    }
+
+    #[test]
+    fn a_slow_read_is_judged_when_the_choice_is_made() {
+        let lab = Lab::new();
+        let policy = lab.policy(&["a"], vec![("critical", obj! {"enabled" => true})]);
+        let read = |_: &str, budget: u64| {
+            assert!(budget >= 6_000);
+            lab.pass(6);
+            lab.spent.set(6_000);
+            HomeRead { elapsed_ms: 6_000, ..account("a", "plus", 90) }
+        };
+        let first = lab.collect(&policy, &V::Null, &read);
+        let chosen = json::text(&lab.now());
+        let second = lab.collect(&policy, &first, &read);
+        for result in [&first, &second] {
+            assert_eq!(at(result, &["recommendedSlot"]), r#""a""#);
+            let decision = result.g("decisions").ok().unwrap().first().ok().unwrap();
+            assert_eq!(at(&decision, &["selected"]), r#""a""#);
+            assert_eq!(at(&decision, &["accounts"]), r#"[{"slot":"a","reason":"eligible","reserve":false}]"#);
+            assert_eq!(at(result, &["critical", "codex", "coverage"]), r#""1/1""#);
+            assert_eq!(at(result, &["critical", "codex", "active"]), "true");
+            assert_eq!(at(result, &["critical", "codex", "selectedAt"]), chosen);
+        }
+        assert_eq!(at(&row(&first, "a"), &["observedAt"]), chosen);
+        assert_eq!(at(&row(&second, "a"), &["observedAt"]), json::text(&lab.now()));
     }
 
     #[test]
