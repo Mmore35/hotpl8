@@ -1,5 +1,11 @@
 # Privacy and local data
 
+When optional history is enabled, a confirmed Fable reading uses the same
+bounded local history store as weekly readings. It records the subscription
+pseudonym, allowance name, usage percentage, observation and reset times.
+The read-only comparison uses cached readings and requires no additional
+provider requests or conversation data.
+
 What HotPl8 reads, stores and sends. Everything it keeps stays on your machine; it has no telemetry.
 
 HotPl8 has no telemetry service. Quota collection invokes native provider tools, which contact their providers and retain their own authentication/logging behavior. Cached dashboard, status, and doctor commands do not call quota APIs or send prompts. Enabled Claude warming/recovery sends a prompt and can consume subscription capacity.
