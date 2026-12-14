@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
-import { CodexBridge, validateArgs, assertConfig, assertEnvironment, assertSharedHome, readLines } from '../src/t3-codex.mjs';
+import { EventEmitter } from 'node:events';
+import { CodexBridge, main, validateArgs, assertConfig, assertEnvironment, assertSharedHome, readLines } from '../src/t3-codex.mjs';
 
 function harness(options = {}) {
   // `agents` holds sub-agent threads as native describes them when asked.
@@ -337,6 +338,77 @@ test('T3 app-server launch with its idle thread unload delay is accepted', () =>
     assert.throws(() => validateArgs(['-c', value]), /routing_argument_rejected/);
   }
   assert.throws(() => validateArgs(['-c', 'thread_unload_delay_secs=0'], true), /routing_argument_rejected/);
+});
+// T3 Code (its release of 2026-12-07) makes a chat's title with a Codex helper run: it first lists
+// the MCP servers it will turn off, then runs `exec`. These are its exact argument shapes.
+const titleFeaturesOff = ['--config', 'features.connectors=false', '--config', 'features.plugins=false', '--config', 'features.apps=false'];
+test("T3's chat-title helper arguments are accepted on exec", () => {
+  const args = ['--config', 'mcp_servers={}', ...titleFeaturesOff,
+    '--ephemeral', '--thread-source', 'thread_title', '--skip-git-repo-check', '-s', 'read-only', '--model', 'fixture-model',
+    '--config', 'model_reasoning_effort="low"', '--config', 'features.codex_hooks=false', '--config', 'features.hooks=false',
+    '--config', 'service_tier="fast"', '--output-schema', 'C:/fixture/schema.json', '--output-last-message', 'C:/fixture/out.txt', '--image', 'C:/fixture/a.png', '-'];
+  assert.equal(validateArgs(args, true).model, 'fixture-model');
+  // Only turning those features off passes, only on exec, and nothing rides along on the line.
+  for (const value of ['features.connectors=true', 'features.apps="false"', 'features.fixture_feature=false', 'features.hooks=false\nmodel_provider="other"',
+    'mcp_servers={"a"={enabled=false}}\nmodel_provider="other"', 'mcp_servers="fixture"', 'mcp_servers={"x"={command="other"}}']) {
+    assert.throws(() => validateArgs(['--config', value, '-'], true), /routing_argument_rejected/, value);
+  }
+  assert.throws(() => validateArgs(['--config', 'features.connectors=false']), /routing_argument_rejected/);
+  for (const source of [['--thread-source'], ['--thread-source', '--model', 'x'], ['--thread-source', 'Thread Title'], ['--thread-source', 'a;b']]) {
+    assert.throws(() => validateArgs([...source, '-'], true), /routing_argument_rejected/, source.join(' '));
+  }
+});
+test('T3 helpers expose no tools and disable only servers in the routed exec home', async () => {
+  const config = { codex: 'fixture-codex', sharedHome: 'fixture/shared' };
+  const launches = [], listings = [], replies = [];
+  const deps = {
+    broker: async request => {
+      assert.equal(request.operation, 'exec');
+      return { home: 'fixture/account', slot: 'work' };
+    },
+    output: { write: text => replies.push(text) },
+    list: (command, args, options) => {
+      listings.push({ command, args, options });
+      return '[{"name":"account-only","enabled":true}]';
+    },
+    run: (command, args, options) => {
+      launches.push({ command, args, options });
+      const child = new EventEmitter(); setImmediate(() => child.emit('exit', 0)); return child;
+    }
+  };
+  const blocked = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', 'CODEX_SQLITE_HOME', 'OPENAI_BASE_URL', 'CODEX_HOME'];
+  const saved = Object.fromEntries(blocked.map(k => [k, process.env[k]])), exitCode = process.exitCode;
+  for (const k of blocked) delete process.env[k];
+  try {
+    const probe = [...titleFeaturesOff, 'mcp', 'list', '--json'];
+    await main(config, probe, deps);
+    assert.deepEqual(replies, ['[]\n']);
+    assert.equal(listings.length, 0);
+    const helper = ['exec', ...titleFeaturesOff, '--thread-source', 'thread_title', '-'];
+    await main(config, ['exec', '-c', 'mcp_servers={}', ...helper.slice(1)], deps);
+    assert.deepEqual(listings[0].args, probe);
+    assert.equal(listings[0].options.env.CODEX_HOME, 'fixture/account');
+    assert.equal(launches[0].options.env, listings[0].options.env);
+    assert.equal(launches[0].options.env.HOTPL8_SLOT, 'work');
+    assert.deepEqual(launches[0].args, ['exec', '-c', 'mcp_servers.account-only.enabled=false', ...helper.slice(1)]);
+    await main(config, helper, { ...deps, list: () => '[]' });
+    assert.deepEqual(launches[1].args, helper);
+    for (const bad of ['not JSON', '{}', '[{"name":"wrong.key"}]', '[{}]']) {
+      await assert.rejects(main(config, helper, { ...deps, list: () => bad }), /routing_mcp_list_failed/);
+    }
+    for (const args of [['mcp', 'add', 'fixture'], ['mcp', 'login', 'fixture'], [...probe, 'extra'], ['mcp', 'list', '--json'],
+      ['--config', 'features.connectors=true', ...probe], ['--config', 'model_provider="other"', ...probe],
+      [...titleFeaturesOff], [...titleFeaturesOff, 'exec', '-'], [...titleFeaturesOff, 'app-server'], [...titleFeaturesOff, '--version'],
+      [...helper, '-c', 'mcp_servers.fixture.enabled=true']]) {
+      await assert.rejects(main(config, args, deps), /routing_argument_rejected/, args.join(' '));
+    }
+    process.env.CODEX_HOME = 'fixture/another';
+    await assert.rejects(main(config, probe, deps), /routing_home_conflict/);
+    assert.equal(launches.length, 2);
+  } finally {
+    for (const k of blocked) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+    process.exitCode = exitCode;
+  }
 });
 test('editing a managed provider home cannot silently resume a different conversation store', () => {
   assert.doesNotThrow(() => assertSharedHome('fixture/shared', 'fixture/shared/'));
