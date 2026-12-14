@@ -185,8 +185,8 @@ pub fn format_status(status: &V, policy: &V, state_directory: &Path, now: Dto) -
                 let scope = scoped::allowance(&account, &view.g("policy")?, FABLE, now)?;
                 let extra = if scope == Allowance::Absent { String::new() } else { format!(" | {FABLE} {} remaining", scope.label()) };
                 lines.push(safe_text(&cat!("  ", account.g("label")?, " [", account.g("slot")?, "] ", five_hour, "7d ", weekly, extra, " | ", account.g("status")?)));
-                if let Some(text) = crate::resets::badge(&account, now) {
-                    lines.push(format!("    {text}"));
+                if let Some(reset) = crate::resets::badge(&account, now) {
+                    lines.push(format!("    {}", reset.text));
                 }
                 if account.g("warmOutcome")?.t()? {
                     lines.push(cat!("    warm: ", account.path(&["warmOutcome", "outcome"])?));
