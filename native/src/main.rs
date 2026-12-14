@@ -56,6 +56,7 @@ mod resets;
 mod route;
 mod rule;
 mod runtime;
+mod scoped;
 mod selection;
 mod sha256;
 mod terminal;

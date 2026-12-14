@@ -4,6 +4,16 @@ Status: all six stages implemented. `version`, `status`, `explain`, what the tra
 
 Baseline read for this plan: main `b5ebd83986fd4bddabf1f556d7481a98be707a74`. Stage 2 was measured against main `c94ab0da562c07cc9b4f7c8c8d13b953b2d400af`, stage 3 against main `2323e0a640b5dcf4fb2c75e537e0b51bea3eb3bd`, stage 4 against main `9bd58798f54d6e8ddd5559a6602ba766706e5be9`, stage 5 against main `88f2220ad0dea7a27edf8891cb2d6f0091a21627`, stage 6 against main `6df426716cbfb8233b55a2e0e5f8c3e71b87913d`.
 
+## Model allowances
+
+The 7d row can carry a second percentage and a thin lavender line for a
+reported Fable window. Each uses its own denominator. Only fresh, unique
+readings with a future reset can supply a number. Expiry requires another
+observation. Optional history uses a separate stream for each allowance.
+The Fable choice in explain is an observation only. It has no authority to
+change a login, continue a turn, or change ordinary account eligibility.
+See [the Fable comparison](fable-preview.md) for the selection and test cases.
+
 ## Provider connection follow-up
 
 The compiled broker also owns the metadata-only connection decision. Its optional
