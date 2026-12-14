@@ -85,6 +85,8 @@ Setup reuses an existing native sign-in or opens the provider's login, enrolls t
 hotpl8            # dashboard (q to quit)
 hotpl8 add        # connect another Claude or Codex account
 hotpl8 renew      # renew Claude sign-ins due within a week
+hotpl8 auto       # start a new session on the best eligible provider
+hotpl8 auto -DryRun -AsJson  # see the choice without launching either CLI
 hotpl8 explain    # why the current account was chosen
 hotpl8 doctor     # offline setup check
 ```
@@ -92,6 +94,8 @@ hotpl8 doctor     # offline setup check
 [Setup guide](docs/install.md) · [Connecting accounts](docs/onboarding.md) · [All commands](docs/usage.md) · [Configuration](docs/configuration.md) · [Troubleshooting](docs/troubleshooting.md)
 
 ## How it chooses an account
+
+For a new session, `hotpl8 auto "Review the changes"` compares the accounts that Claude and Codex would use under your policy. It prefers work accounts over reserves, then normal quota over critical quota, then the higher estimated percentage available on that account. Only the selected CLI receives your prompt. [Auto routing and dry runs](docs/usage.md#auto-routing) explains what the percentage means and how to use the result in scripts.
 
 ```mermaid
 flowchart TD
