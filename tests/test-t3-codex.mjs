@@ -238,6 +238,53 @@ test('unknown threads and project transport overrides fail closed', async () => 
   await h.bridge.client({ id: 4, method: 'turn/start', params: { threadId: 't' } });
   assert.match(h.client.at(-1).error.message, /config_conflict/); h.bridge.close();
 });
+// What T3 Code sends as `config` when it opens, resumes or forks a thread (its shape since
+// its 2026-12-07 release; names and values here are fictional).
+const t3ThreadConfig = () => ({
+  'tools.update_plan.enabled': true,
+  mcp_optional_startup_grace_ms: 10000,
+  'features.concurrent_reasoning_summaries': true,
+  model_reasoning_effort: 'high',
+  'shell_environment_policy.set.T3CODE_THREAD_ID': 'fixture-thread',
+  'mcp_servers.fixture-tools': { command: 'fixture-tools', args: [], env: {} },
+  'mcp_servers.fixture-tools.env.FIXTURE_THREAD_ID': 'fixture-thread',
+  'mcp_servers.t3-code': { url: 'http://127.0.0.1:1234/mcp', tool_timeout_sec: 3900, http_headers: { Authorization: 'fixture' }, disabled_tools: ['fixture_tool'] },
+  'mcp_servers.t3-code-direct': { url: 'http://127.0.0.1:1234/mcp', tool_timeout_sec: 3900, http_headers: { Authorization: 'fixture' }, enabled_tools: ['fixture_tool'], omit_tools_from: ['code_mode', 'deferred'] },
+  skills: { config: [{ name: 'fixture-skill', enabled: false }] }
+});
+test("T3's thread options are passed to native when it opens, resumes or forks a thread", async () => {
+  const h = harness(); await opened(h);
+  let id = 30;
+  for (const method of ['thread/start', 'thread/resume', 'thread/fork']) {
+    const params = { cwd: 'fixture', model: 'fixture-model', config: t3ThreadConfig(), ...(method === 'thread/start' ? {} : { threadId: 't' }) };
+    const sent = h.client.length;
+    await h.bridge.client({ id: ++id, method, params });
+    assert.equal(h.client.length, sent, `${method} was refused: ${JSON.stringify(h.client.at(-1))}`);
+    assert.equal(h.native.at(-1).method, method);
+    assert.deepEqual(h.native.at(-1).params.config, t3ThreadConfig());
+  }
+  h.bridge.close();
+});
+test('thread options still cannot move the provider, the sign-in, the home or what the shell is given', async () => {
+  const h = harness(); await opened(h);
+  let id = 40;
+  for (const config of [
+    { model_provider: 'other' }, { 'model_providers.openai.base_url': 'fixture-base-url' }, { model_providers: { openai: {} } },
+    { openai_base_url: 'fixture-base-url' }, { chatgpt_base_url: 'fixture-base-url' }, { cli_auth_credentials_store: 'file' },
+    { forced_login_method: 'api' }, { profile: 'api' }, { 'profiles.api.model_provider': 'other' }, { sqlite_home: 'fixture' },
+    { 'shell_environment_policy.set.CODEX_SQLITE_HOME': 'fixture' }, { 'shell_environment_policy.set.openai_base_url': 'fixture' }, { 'shell_environment_policy.set.codex_home': 'fixture' },
+    { 'shell_environment_policy.set.FIXTURE_OTHER': 'fixture' }, { 'shell_environment_policy.set.t3code_thread_id': 'fixture' },
+    { 'shell_environment_policy.inherit': 'all' }, { shell_environment_policy: { set: {} } }, { 'shell_environment_policy.set': {} },
+    { '': true }, { '.tools': true }, { 'mcp_servers.': {} },
+    { 'features.secret_auth_storage': true }, { 'features.system_proxy_fallback': true }, { features: { concurrent_reasoning_summaries: true } },
+    { 'tools.web_search': true }, { tools: { update_plan: { enabled: true } } }, { 'skills.config': [] }
+  ]) {
+    await h.bridge.client({ id: ++id, method: 'thread/start', params: { cwd: 'fixture', config } });
+    assert.match(h.client.at(-1).error?.message || '', /routing_config_conflict/, JSON.stringify(config));
+    assert.notEqual(h.native.at(-1).id, id);
+  }
+  h.bridge.close();
+});
 test('command arguments cover T3 exec helpers and reject billing/home overrides', () => {
   assert.equal(validateArgs(['--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '--model', 'fixture', '-c', 'model_reasoning_effort="low"', '--output-schema', 'C:/space x/a.json', '--output-last-message', 'out', '-'], true).model, 'fixture');
   for (const args of [['--listen', 'ws://0.0.0.0:1'], ['-c', 'model_provider="other"'], ['--config', 'cli_auth_credentials_store="file"'], ['--profile', 'api'], ['--remote', 'ws://fixture']]) assert.throws(() => validateArgs(args));
