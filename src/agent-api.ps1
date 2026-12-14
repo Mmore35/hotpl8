@@ -50,15 +50,16 @@ function Invoke-Hotpl8AgentRequest($Request,[string]$Directory,[bool]$AllowPause
         $operation=[string]$Request.operation;$a=$Request.arguments
         if($operation -eq 'onboarding'){
             if(-not $AllowOnboarding){Stop-Hotpl8AgentRequest 'permission_denied'}
-            Assert-Hotpl8AgentArguments $a @('action','operationId','provider','candidateId','newAccount','allowInstall','deviceCode','code') @('action')
+            Assert-Hotpl8AgentArguments $a @('action','operationId','provider','candidateId','newAccount','allowInstall','deviceCode','code','renew') @('action')
             if($a.action -isnot [string] -or $a.action -cnotin @('begin','status','choose_provider','choose_account','sign_in','install','retry','cancel','submit_code')){Stop-Hotpl8AgentRequest 'invalid_arguments'}
             if(($a.action -ne 'begin' -and -not $a.operationId) -or ($a.PSObject.Properties['operationId'] -and ($a.operationId -isnot [string] -or $a.operationId -cnotmatch '^[0-9a-f]{32}$'))){Stop-Hotpl8AgentRequest 'invalid_arguments'}
             if($a.PSObject.Properties['provider'] -and ($a.provider -isnot [string] -or $a.provider -cnotin @('claude','codex'))){Stop-Hotpl8AgentRequest 'invalid_arguments'}
             if($a.PSObject.Properties['candidateId'] -and ($a.candidateId -isnot [string] -or $a.candidateId -cnotmatch '^[a-z0-9-]{1,40}$')){Stop-Hotpl8AgentRequest 'invalid_arguments'}
             if(($a.action -eq 'submit_code') -ne [bool]$a.PSObject.Properties['code'] -or ($a.PSObject.Properties['code'] -and ($a.code -isnot [string] -or $a.code.Length -gt 4096))){Stop-Hotpl8AgentRequest 'invalid_arguments'}
-            foreach($key in @('newAccount','allowInstall','deviceCode')){if($a.PSObject.Properties[$key] -and $a.$key -isnot [bool]){Stop-Hotpl8AgentRequest 'invalid_arguments'}}
+            foreach($key in @('newAccount','allowInstall','deviceCode','renew')){if($a.PSObject.Properties[$key] -and $a.$key -isnot [bool]){Stop-Hotpl8AgentRequest 'invalid_arguments'}}
+            if($a.renew -and ($a.action -cne 'begin' -or $a.provider -cne 'claude' -or $a.newAccount -or $a.candidateId -cnotmatch '^claude-[1-9][0-9]{0,3}$')){Stop-Hotpl8AgentRequest 'invalid_arguments'}
             . (Join-Path $PSScriptRoot 'onboarding.ps1')
-            $result=Invoke-Hotpl8Onboarding $Directory $a.action $a.operationId $a.provider $a.candidateId -NewAccount:([bool]$a.newAccount) -AllowInstall:([bool]$a.allowInstall) -DeviceCode:([bool]$a.deviceCode) -Code ([string]$a.code)
+            $result=Invoke-Hotpl8Onboarding $Directory $a.action $a.operationId $a.provider $a.candidateId -NewAccount:([bool]$a.newAccount) -AllowInstall:([bool]$a.allowInstall) -DeviceCode:([bool]$a.deviceCode) -Code ([string]$a.code) -Renew:([bool]$a.renew)
             return New-Hotpl8AgentEnvelope $operation $result ''
         }elseif($operation -eq 'readiness'){
             Assert-Hotpl8AgentArguments $a @('provider','model') @('provider')

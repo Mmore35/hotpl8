@@ -355,7 +355,7 @@ pub fn collect(c: &Collection) -> R<V> {
         let said = |of: fn(&Account) -> &String| account.map_or("", |account| of(account).as_str());
         // The stream's name is a local pseudonym for status, never the key a sign-in is bound by.
         let stream = sha256::hash(&format!("{directory}|usage|{}", identity.s()?));
-        slots.push(obj! {
+        let shown = obj! {
             "id" => id.as_str(),
             "label" => if label.t()? { label.s()? } else { id.clone() },
             "status" => status,
@@ -367,7 +367,13 @@ pub fn collect(c: &Collection) -> R<V> {
             "defaultModel" => said(|account| &account.model),
             "modelProvider" => said(|account| &account.model_provider),
             "streamKey" => stream,
-        });
+        };
+        if let (Some(account), "ok") = (account, status) {
+            if let Some(summary) = crate::resets::summary(account, observed) {
+                shown.add_member("bankedResets", summary, false)?;
+            }
+        }
+        slots.push(shown);
         let record = obj! {
             "binding" => binding,
             "identityKey" => identity,
@@ -607,6 +613,24 @@ mod tests {
     fn went(result: &V) -> String {
         let rows = result.g("slots").ok().unwrap().arr();
         rows.iter().map(|slot| format!("{} {}", slot.g("id").ok().unwrap().s().ok().unwrap(), slot.g("status").ok().unwrap().s().ok().unwrap())).collect::<Vec<_>>().join(", ")
+    }
+
+    #[test]
+    fn reset_counts_survive_capped_details_but_never_a_failed_read() {
+        let lab = Lab::new();
+        let policy = lab.policy(&["a"], vec![]);
+        for (count, expected) in [("4", "4"), ("0", "0"), ("-1", "null"), ("false", "null"), (r#""3""#, "null")] {
+            let result = lab.collect(&policy, &V::Null, &|_, _| {
+                let read = account("a", "plus", 10);
+                let summary = json::parse(&format!(r#"{{"availableCount":{count},"credits":null}}"#), "").ok().unwrap();
+                read.outcome.as_ref().unwrap().quota.add_member("rateLimitResetCredits", summary, true).ok().unwrap();
+                read
+            });
+            assert_eq!(at(&row(&result, "a"), &["bankedResets", "availableCount"]), expected);
+            assert_eq!(at(&result, &["recommendedSlot"]), r#""a""#);
+            let next = lab.collect(&policy, &result, &|_, _| failed("timeout"));
+            assert_eq!(at(&row(&next, "a"), &["bankedResets"]), "null");
+        }
     }
 
     #[test]

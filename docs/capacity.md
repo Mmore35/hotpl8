@@ -71,7 +71,7 @@ The Windows collector wakes once per minute and checks persisted per-provider du
 
 Provider accents: Claude orange and Codex cyan. Budget fills transition green, yellow, orange and red. Below 10%, a small critical marker pulses red/pale white; stale or unknown values do not pulse. Disable motion with `hotpl8 -ReducedMotion`, `HOTPL8_REDUCED_MOTION=1`, or `display.reducedMotion` in policy. `-NoColor`, `NO_COLOR`, or `display.noColor` suppresses color; redirected output is a single static frame.
 
-`hotpl8 nyan` opens the dashboard with a compact Nyan Cat animation from the existing terminal project. It is silent, uses bundled data and sends no requests. The standard cat occasionally blinks. [Animation attribution and license](../THIRD_PARTY_NOTICES.md). Small terminals use a static compact header. Both modes retain normal quit, scrolling and freeze controls.
+`hotpl8 nyan` shows Laffy flying above the accounts with a striped tail, a gold bell and a rainbow trail. The animation is silent and runs entirely from bundled data. Smaller terminals get a compact drawing. The banner disappears if it would crowd out account rows. Both modes retain normal quit, scrolling and freeze controls.
 
 ## Preview before merge
 

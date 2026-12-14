@@ -689,10 +689,10 @@ pub fn claude_tick(request: &Request) -> R<Option<Collected>> {
     // A call for a person comes before everything else in the verdict.
     let mut calls = Vec::new();
     if !really_broken.is_empty() {
-        calls.push(format!("slot {} NEEDS RE-LOGIN -> hotpl8 add -Provider claude", joined(&really_broken)));
+        calls.push(format!("slot {} NEEDS RE-LOGIN -> hotpl8 renew", joined(&really_broken)));
     }
     if !ended.is_empty() {
-        calls.push(format!("slot {} SIGN-IN ENDED -> hotpl8 add -Provider claude", joined(&ended)));
+        calls.push(format!("slot {} SIGN-IN ENDED -> hotpl8 renew", joined(&ended)));
     }
     if !stuck.is_empty() {
         let hours = V::Dbl(stale_s / 3600.0).to_int()?;
@@ -730,7 +730,7 @@ pub fn claude_tick(request: &Request) -> R<Option<Collected>> {
         }
     }
     for (n, left) in &ending {
-        verdict += &format!(" · slot {n} sign-in ends in {} -> sign in again first: hotpl8 add -Provider claude", cswap::sign_in_left_text(*left));
+        verdict += &format!(" · slot {n} sign-in ends in {} -> sign in again first: hotpl8 renew", cswap::sign_in_left_text(*left));
     }
     if switched {
         verdict += &format!(" · switched -> slot {active}");
@@ -1341,7 +1341,7 @@ pub(crate) mod tests {
         // Within the week: said, and nothing is held back on account of it.
         store(2, two, 5.0);
         let (line, _) = run("near", WATCH);
-        assert!(line.contains("slot 2 sign-in ends in 5d -> sign in again first: hotpl8 add -Provider claude"), "{line}");
+        assert!(line.contains("slot 2 sign-in ends in 5d -> sign in again first: hotpl8 renew"), "{line}");
 
         // Switched off on purpose: not mentioned, however near the date.
         lab.list(&pool(1, ONE, &with(TWO, r#""number":2,"#, r#""number":2,"disabled":true,"#)));
@@ -1370,7 +1370,7 @@ pub(crate) mod tests {
         lab.list(&pool(1, ONE, &cold(TWO)));
         store(2, two, -1.0);
         let (line, _) = run("ended-warm", WARM);
-        assert!(line.contains("slot 2 SIGN-IN ENDED -> hotpl8 add -Provider claude"), "{line}");
+        assert!(line.contains("slot 2 SIGN-IN ENDED -> hotpl8 renew"), "{line}");
         assert!(lab.calls().is_empty(), "{:?}", lab.calls());
         lab.list(&pool(1, ONE, TWO_DEAD));
         let (line, _) = run("ended-probe", PROBE);
