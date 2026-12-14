@@ -175,10 +175,10 @@ fn view_alerts(snapshot: &V, policy: &V, now: Dto) -> R<Vec<Alert>> {
     }
     for s in snapshot.g("slots")?.arr() {
         if s.g("status")?.in_s(&["relogin_required", "no_credentials"])? {
-            let text = cat!("Slot ", s.g("slot")?, " needs sign-in. Run: hotpl8 add -Provider claude");
+            let text = cat!("Slot ", s.g("slot")?, " needs sign-in. Run: hotpl8 renew");
             alerts.push(Alert::new(cat!("claude/", s.g("slot")?, "/auth"), "Claude sign-in needed", text));
         } else if let Some(notice) = sign_in_notice(&s.g("signInEndsAt")?, now)? {
-            let text = cat!("Slot ", s.g("slot")?, " ", notice, ". Run: hotpl8 add -Provider claude");
+            let text = cat!("Slot ", s.g("slot")?, " ", notice, ". Run: hotpl8 renew");
             alerts.push(Alert::new(cat!("claude/", s.g("slot")?, "/sign-in-end"), "Claude sign-in ending", text));
         }
         if s.g("fresh")?.t()? && fresh_timestamp(&s.g("observedAt")?, now)? && runs_out(&s.g("forecast")?)? {
@@ -433,7 +433,7 @@ mod tests {
         // The account that has lost its sign-in already says so, and is not told twice.
         assert_eq!(found.iter().filter(|key| *key == "claude/2/auth").count(), 1);
         let said = near.g("alerts").ok().unwrap().arr().into_iter().find(|alert| alert.g("key").ok().unwrap().eq_s("claude/1/sign-in-end").ok().unwrap()).unwrap();
-        assert_eq!(said.g("text").ok().unwrap().s().ok().unwrap(), "Slot 1 sign-in ends in 2d. Run: hotpl8 add -Provider claude");
+        assert_eq!(said.g("text").ok().unwrap().s().ok().unwrap(), "Slot 1 sign-in ends in 2d. Run: hotpl8 renew");
     }
 
     #[test]

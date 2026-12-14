@@ -4,6 +4,16 @@ Status: all six stages implemented. `version`, `status`, `explain`, what the tra
 
 Baseline read for this plan: main `b5ebd83986fd4bddabf1f556d7481a98be707a74`. Stage 2 was measured against main `c94ab0da562c07cc9b4f7c8c8d13b953b2d400af`, stage 3 against main `2323e0a640b5dcf4fb2c75e537e0b51bea3eb3bd`, stage 4 against main `9bd58798f54d6e8ddd5559a6602ba766706e5be9`, stage 5 against main `88f2220ad0dea7a27edf8891cb2d6f0091a21627`, stage 6 against main `6df426716cbfb8233b55a2e0e5f8c3e71b87913d`.
 
+## Model allowances
+
+The 7d row can carry a second percentage and a thin lavender line for a
+reported Fable window. Each uses its own denominator. Only fresh, unique
+readings with a future reset can supply a number. Expiry requires another
+observation. Optional history uses a separate stream for each allowance.
+The Fable choice in explain is an observation only. It has no authority to
+change a login, continue a turn, or change ordinary account eligibility.
+See [the Fable comparison](fable-preview.md) for the selection and test cases.
+
 ## Provider connection follow-up
 
 The compiled broker also owns the metadata-only connection decision. Its optional
@@ -454,7 +464,7 @@ hotpl8-native rule <question> --root <release>
 | `Get-Hotpl8CapacityCatalog` returns the catalogue as it now is | Each profile has `weekly` in weeks of the smallest plan, `published` and, for Codex, `planTypes`; the catalogue has `fiveHourShare`. `sessionMultiplier`, a profile's `fiveHour: null` and `note` are gone. The capacity accounts that the removed `Get-Hotpl8CapacityAccounts` built are [pooled](#contract-pooled-capacity-and-the-plan-an-account-is-sized-by) |
 | Sizes now come from the catalogue | PowerShell sized an account only from policy or a measured profile, and weighted the rest equally. The program sizes every account as [pooled capacity](#contract-pooled-capacity-and-the-plan-an-account-is-sized-by) says, so the recorded cases that counted capacity hold the program's answer, marked `"program":"changes"` |
 | The dwell is fifteen minutes unless set | PowerShell held an emergency choice for 60 seconds when the policy named no `dwellSeconds`; the program holds it for 900, because a switch silently drops the running session's earlier thinking and rebuilds the prompt cache. The two recorded cases that switched 2 and 10 minutes after the last choice under the old default hold the program's answer, marked `"program":"changes"` |
-| An account below its margin shows what it has left | PowerShell counted an account below its selection margin as zero in the displayed bar as well as in `capacity`. The program counts what is left of it in the bar (`immediate`), as [pooled capacity](#contract-pooled-capacity-and-the-plan-an-account-is-sized-by) says; switching, warming, critical mode and `capacity` still count it as zero. The recorded case `capacity: unconverted weekly limits gate zero and policy reserve but never cap session percentages directly` differs for this reason and, as before, because sizes now come from the catalogue; its `why` names this one, the later difference |
+| An account below its margin shows what it has left | PowerShell counted an account below its selection margin as zero in the displayed bar as well as in `capacity`. The program counts what is left of it in the bar (`immediate`), as [pooled capacity](#contract-pooled-capacity-and-the-plan-an-account-is-sized-by) says; switching, warming, critical mode and `capacity` still count it as zero. The recorded case `capacity: unconverted weekly limits gate zero and policy reserve but never cap session percentages directly` differs for this reason and, as before, because sizes now come from the catalogue; its `why` names this one, the later difference. Since 2026-12-13 its line also says `Held back - every account is below its switch margin` in place of `Unavailable now - see details` when the bar shows something left (the owner: the two read as a contradiction) |
 | `Read-CodexQuota` has no `-IncludeAccessToken` and no `-RefreshToken` | Only the route below reads a token, and it does so inside the program |
 | A question is one JSON object of at most 16,000,000 bytes, nested no more than two levels deeper than a HotPl8 document | Anything else is refused in the program's words, as is an unknown question and an unknown operation of the agent interface. A question that needs a directory and names none is `The question names no directory.` `scripts/replay.ps1` keeps its own check of 16,777,216 bytes on the file it reads |
 | A question may carry the clock, as a `now` member | An asker passes the time its caller brought, and otherwise the program reads the machine's. An asker's clock parameter carries no type in its list, because PowerShell 7 refuses to leave out a date parameter that has no default; `scripts/check.ps1` holds every shipped function to that. The agent interface's readiness and `hotpl8 capabilities` are each answered from one reading of the clock |

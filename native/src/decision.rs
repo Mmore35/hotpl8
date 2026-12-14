@@ -12,9 +12,9 @@ use std::cmp::Ordering;
 /// The length of a short window: five hours for every provider that has one.
 const SHORT_WINDOW_MINUTES: f64 = 300.0;
 
-/// `Sort-Object reserve,degraded,rankKey,preference,id`
+/// `Sort-Object reserve,degraded,scopeRank,rankKey,preference,id`
 fn rank_order(a: &V, b: &V) -> R<Ordering> {
-    for name in ["reserve", "degraded", "rankKey", "preference"] {
+    for name in ["reserve", "degraded", "scopeRank", "rankKey", "preference"] {
         let order = order_keys(&a.g(name)?, &b.g(name)?)?;
         if order != Ordering::Equal {
             return Ok(order);
@@ -48,6 +48,26 @@ fn unbound(row: &V) -> R<bool> {
 
 /// Get-Hotpl8ProviderDecision
 pub fn provider_decision(accounts: &V, policy: &V, context: &V, now: Dto) -> R<V> {
+    decide(accounts, policy, context, now, None)
+}
+
+/// Only a read-only projection can request the extra ordering. No request
+/// field, manual pin or policy change can enable it for a live action.
+pub fn scope_preview(accounts: &V, policy: &V, context: &V, now: Dto, scope: &str, implicit: bool) -> R<V> {
+    if !context.g("intent")?.eq_s("observe")? || scope.is_empty() {
+        return throw();
+    }
+    decide(accounts, policy, context, now, Some((scope, implicit)))
+}
+
+/// The additional model window has no implicit weekly floor. Explicit
+/// constraints, including emergency settings, keep their normal margins.
+pub fn blocks(policy: &V, row: &V, window: &V, emergency: bool, implicit_scope: bool) -> R<bool> {
+    let left = window.g("remainingPercent")?;
+    Ok(left.le_i(0)? || (!implicit_scope && left.lt(&provider_margin(policy, row, window, emergency)?)?))
+}
+
+fn decide(accounts: &V, policy: &V, context: &V, now: Dto, preference: Option<(&str, bool)>) -> R<V> {
     let intent = if context.g("intent")?.t()? { context.g("intent")?.s()? } else { "observe".to_string() };
     if !V::s_of(&intent).in_s(&["observe", "admit", "rebind", "refresh", "control", "warm", "probe"])? {
         return throw();
@@ -103,16 +123,24 @@ pub fn provider_decision(accounts: &V, policy: &V, context: &V, now: Dto) -> R<V
     let mut eligible = Vec::new();
     for row in &rows {
         let mut reason = row.g("reason")?;
+        let mut scope_rank = V::I32(0);
         if !reason.t()? {
             for window in filter(&row.g("windows")?.arr(), |window| window.g("state")?.eq_s("observed"))? {
-                let left = window.g("remainingPercent")?;
-                if left.le_i(0)?
-                    || left.lt(&provider_margin(policy, row, &window, critical.g("active")?.t()? || context.g("emergency")?.is_true()?)?)?
-                {
+                let mut implicit_scope = false;
+                if let Some((scope, implicit)) = preference {
+                    if window.g("scope")?.ceq_s(scope)? {
+                        scope_rank = window.g("remainingPercent")?.neg_dbl()?;
+                        implicit_scope = implicit;
+                    }
+                }
+                if blocks(policy, row, &window, critical.g("active")?.t()? || context.g("emergency")?.is_true()?, implicit_scope)? {
                     reason = "below_margin".into();
                     break;
                 }
             }
+        }
+        if preference.is_some() {
+            row.add_member("scopeRank", scope_rank, false)?;
         }
         row.add_member("eligible", V::Bool(!reason.t()?), false)?;
         row.set("reason", if reason.t()? { reason } else { "eligible".into() })?;
@@ -142,7 +170,11 @@ pub fn provider_decision(accounts: &V, policy: &V, context: &V, now: Dto) -> R<V
         None => V::Null,
     };
     let prior = with_id(&eligible, &previous)?;
-    if critical.g("active")?.t()? && !critical.g("ranked")?.each().is_empty() {
+    if preference.is_some() && prior.len() == 1 {
+        // A healthy existing conversation stays put, even when another
+        // subscription refills. New conversations use the order above.
+        proposed = previous.clone();
+    } else if critical.g("active")?.t()? && !critical.g("ranked")?.each().is_empty() {
         ordered = Vec::new();
         for id in critical.g("ranked")?.each() {
             ordered.extend(with_id(&eligible, &id)?);

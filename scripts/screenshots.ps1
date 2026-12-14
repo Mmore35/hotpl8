@@ -109,6 +109,14 @@ $healthy.policy.capacity.'1'.fiveHour=0.8
 $healthy.policy.capacity.'2'.fiveHour=4
 $healthy.policy.codex.capacity.work.fiveHour=4
 $healthy.policy.codex.capacity.personal.fiveHour=0.8
+# Show the nearest known reset expiry at two different time scales.
+$healthy.status.slots[0] | Add-Member NoteProperty bankedResets @{
+    source='browser'; availableCount=2
+    credits=@(@{kind='fable'; availableCount=2; expiresAt=$healthy.now.AddHours(2).ToString('o')})
+}
+$healthy.status.providers.codex.slots[0].bankedResets.credits=@(
+    @{expiresAt=$healthy.now.AddDays(90).ToString('o')}, @{expiresAt=$healthy.now.AddDays(60).ToString('o')}
+)
 Write-DashboardImage 'dashboard.png' $healthy.status $healthy.policy 94 25
 Write-DashboardImage 'nyan.png' $healthy.status $healthy.policy 94 40 -Nyan
 $critical=Get-Hotpl8ScreenshotFixture -TwoAccounts
@@ -159,7 +167,7 @@ Write-DashboardImage 'session-capacity.png' $session.status $session.policy 94 4
 Write-DashboardImage 'nyan-compact.png' $healthy.status $healthy.policy 48 24 -Nyan
 
 # The colours Apple Terminal is sent, with a deterministic live frame.
-Write-DashboardImage 'nyan-apple-terminal.png' $healthy.status $healthy.policy 113 33 -Nyan -TerminalAnsi
+Write-DashboardImage 'nyan-apple-terminal.png' $healthy.status $healthy.policy 79 28 -Nyan -TerminalAnsi
 Write-DashboardImage 'nyan-apple-terminal-large.png' $healthy.status $healthy.policy 109 40 -Nyan -TerminalAnsi
 } finally {
     if ([IO.Directory]::Exists($staging)) { [IO.Directory]::Delete($staging, $true) }

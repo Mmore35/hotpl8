@@ -117,8 +117,8 @@ $captures.Add([pscustomobject]@{ id = 'watch-60x40-plain-frozen-offset3'; surfac
 foreach ($surface in 'status', 'status-json', 'explain', 'tray') { $captures.Add([pscustomobject]@{ id = $surface; surface = $surface }) }
 foreach ($extra in @($plan.captures | Where-Object { $_ })) {
     if (-not ([string]$extra.id -match '^[A-Za-z0-9_.-]+$') -or ($captures | Where-Object { $_.id -eq $extra.id })) { Stop-ObserveInvalid ('capture id missing or repeated: ' + $extra.id) }
-    if ($extra.surface -notin @('watch', 'status', 'status-json', 'explain', 'tray')) { Stop-ObserveInvalid ('unknown surface: ' + $extra.surface) }
-    if ($extra.surface -eq 'watch' -and -not ([string]$extra.size -match '^\d+x\d+$')) { Stop-ObserveInvalid ('a watch capture has a size such as 100x26: ' + $extra.id) }
+    if ($extra.surface -notin @('watch', 'nyan', 'status', 'status-json', 'explain', 'tray')) { Stop-ObserveInvalid ('unknown surface: ' + $extra.surface) }
+    if ($extra.surface -in @('watch', 'nyan') -and -not ([string]$extra.size -match '^\d+x\d+$')) { Stop-ObserveInvalid ('a dashboard capture has a size such as 100x26: ' + $extra.id) }
     $captures.Add([pscustomobject]@{ id = [string]$extra.id; surface = [string]$extra.surface; size = [string]$extra.size
         mode = $(if ($extra.mode -eq 'ansi') { 'ansi' } else { 'plain' }); at = $(if ($null -ne $extra.at) { [double]$extra.at } else { 0 })
         frozen = [bool]$extra.frozen; offset = $(if ($extra.offset) { [int]$extra.offset } else { 0 }) })
@@ -243,7 +243,7 @@ function Get-ObserveArguments($Capture, [string]$Root, [string]$Now) {
         default { @($Capture.surface) }
     })
     $arguments += @('--root', $Root, '--state', $state, '--now', $Now, '--zone', '0')
-    if ($Capture.surface -eq 'watch') {
+    if ($Capture.surface -in @('watch', 'nyan')) {
         $arguments += @('--size', $Capture.size, '--at', ([string]$Capture.at), "--$($Capture.mode)")
         if ($Capture.frozen) { $arguments += '--frozen' }
         if ($Capture.offset) { $arguments += @('--offset', [string]$Capture.offset) }

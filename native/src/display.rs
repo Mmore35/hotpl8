@@ -97,6 +97,16 @@ pub fn answer(request: &Request) -> R<String> {
     if request.command == Command::Tray {
         return value(&tray::model(&status, &policy, now)?, 8, request.dump);
     }
+    // Recompute advice at read time only for callers that will show it.
+    // Never trust a cached preview or make another reader depend on it.
+    if status.t()? && (request.command == Command::Explain || request.as_json) {
+        status.remove_member("scopePreviews")?;
+        if let Ok(previews) = crate::scoped::previews(&status, &policy, now) {
+            if !previews.props()?.is_empty() {
+                status.add_member("scopePreviews", previews, true)?;
+            }
+        }
+    }
     if request.command == Command::Explain {
         if status.t()? {
             status.add_member("automationPause", pause::pause(&state, now)?, true)?;
@@ -109,6 +119,9 @@ pub fn answer(request: &Request) -> R<String> {
                 "pause" => status.g("automationPause")?,
                 "providerOverview" => status.g("providerOverview")?,
             };
+            if status.has("scopePreviews")? {
+                answer.add_member("scopePreviews", status.g("scopePreviews")?, false)?;
+            }
             return value(&answer, 16, request.dump);
         }
         return Ok(lines(insights::format_explanation(&status, now, true)?.iter().map(|line| ps::safe_text(line)).collect()));
