@@ -301,6 +301,34 @@ export async function main(config, args) {
         self.assertEqual(d.read(self.root / "current.json")["sha"], B)
 
     @unittest.skipUnless(os.name == "nt", "Windows T3 delivery")
+    def test_t3_provider_label_is_not_ownership_but_other_edits_still_stop_delivery(self):
+        # T3, or its owner, can give a managed provider a label (displayName) after
+        # setup recorded the entry. The label is how the picker names it, not which
+        # program T3 starts: delivery stays current and leaves the label alone.
+        self.t3_fixture()
+        self.assertEqual(d.update(self.root, self.github)["state"], "current")
+        settings = d.read(self.settings_path)
+        settings["providerInstances"]["hotpl8-codex"]["displayName"] = "Codex"
+        d.write(self.settings_path, settings)
+        before = self.settings_path.read_bytes()
+        status = d.update(self.root, self.github)
+        self.assertEqual((status["state"], status.get("reason")), ("current", None))
+        self.assertEqual(self.settings_path.read_bytes(), before)
+        # A label changed again, then a new release: it is still delivered.
+        settings["providerInstances"]["hotpl8-codex"]["displayName"] = "My Codex"
+        d.write(self.settings_path, settings)
+        self.make_t3_package(C)
+        self.github.sha = C
+        self.assertEqual(d.update(self.root, self.github)["state"], "current")
+        self.assertEqual(self.t3_probe(), C)
+        # Any other edit to the entry is still the owner's to reconcile.
+        settings["providerInstances"]["hotpl8-codex"]["config"]["launchArgs"] = "--fixture"
+        d.write(self.settings_path, settings)
+        status = d.update(self.root, self.github)
+        self.assertEqual(status["state"], "error")
+        self.assertIn("ownership changed", status["reason"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows T3 delivery")
     def test_t3_removed_provider_does_not_get_reinstalled(self):
         self.t3_fixture()
         settings = d.read(self.settings_path)
@@ -773,6 +801,15 @@ export async function main(config, args) {
         self.assertEqual(len(backups), 1)
         self.assertEqual((backups[0] / "original.txt").read_text(), "retained")
         self.assertEqual(d.read(self.state / "ledger.json"), {"request": 42})
+        # Auto, like a native session, can run during maintenance. A provider's
+        # exit 75 must reach the caller without a second attempt.
+        (release / "hotpl8.ps1").write_text(
+            "$seen=Join-Path $env:HOTPL8_STATE_DIRECTORY 'started'\n"
+            "if(Test-Path -LiteralPath $seen){exit 9}\n"
+            "[IO.File]::WriteAllText($seen,'once')\nexit 75\n")
+        with d.lock(self.root / "runtime.lock"):
+            result = launch([ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(self.root / "app/hotpl8.ps1"), "auto"])
+        self.assertEqual(result.returncode, 75, result.stderr.decode(errors="replace"))
         # A display exits with 75 after a generation change. The stable launcher
         # must hand off in the same console, retaining the requested command.
         next_release = self.root / "releases" / C

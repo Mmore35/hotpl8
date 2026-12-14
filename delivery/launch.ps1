@@ -44,7 +44,9 @@ do{
         # Long-lived display/native-client sessions use immutable code and do not
         # hold the maintenance exclusion. Short operations and ticks drain first.
         $display=($Entry -eq 'hotpl8' -and $command -in @('watch','nyan','codex','mcp','update','delivery','preview'))
-        if(-not $display){
+        # Auto also runs a long-lived client, but must pass through exit 75
+        # without relaunching the client and sending the prompt again.
+        if(-not $display -and -not ($Entry -eq 'hotpl8' -and $command -eq 'auto')){
             try{$lease=[IO.File]::Open((Join-Path $root 'runtime.lock'),'OpenOrCreate','ReadWrite','ReadWrite')}
             catch{if($Entry -in @('tick','status-print')){exit 0};throw 'HotPl8 is updating; retry shortly.'}
         }
