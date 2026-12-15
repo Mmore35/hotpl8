@@ -20,6 +20,20 @@ function Get-Hotpl8T3OwnedEntry($Instance){
     if($null -eq $Instance){return 'null'}
     $Instance|Select-Object -Property * -ExcludeProperty displayName|ConvertTo-Json -Depth 30 -Compress
 }
+# Diagnose a refusal only. A reordered entry can fail the ownership check
+# even when the permission itself is identical.
+function Test-Hotpl8T3UsageAccessOnly($Instance,$Recorded){
+    if($null -eq $Recorded){return $false}
+    $actual=$Instance.PSObject.Properties['usageAccess']
+    $expected=$Recorded.PSObject.Properties['usageAccess']
+    if(($actual -and $actual.Name -cne 'usageAccess') -or ($expected -and $expected.Name -cne 'usageAccess')){return $false}
+    if(-not $actual -and -not $expected){return $false}
+    if($actual -and $expected -and
+        (ConvertTo-Json -InputObject $actual.Value -Depth 30 -Compress) -ceq (ConvertTo-Json -InputObject $expected.Value -Depth 30 -Compress)){return $false}
+    $left=$Instance|Select-Object -Property * -ExcludeProperty displayName,usageAccess|ConvertTo-Json -Depth 30 -Compress
+    $right=$Recorded|Select-Object -Property * -ExcludeProperty displayName,usageAccess|ConvertTo-Json -Depth 30 -Compress
+    return $left -ceq $right
+}
 function Get-Hotpl8T3Integrations([string]$InstallDirectory,[string]$StateDirectory){
     $parent=Join-Path $InstallDirectory 'integrations'
     $registration=Read-Hotpl8Json (Join-Path $InstallDirectory 'delivery.json')
@@ -50,7 +64,12 @@ function Get-Hotpl8T3Integrations([string]$InstallDirectory,[string]$StateDirect
         if(-not $instance){continue}
         $launcher=Join-Path $directory.FullName 'hotpl8-codex.exe'
         if(-not (Test-Hotpl8T3Path $instance.config.binaryPath $launcher)){continue}
-        if((Get-Hotpl8T3OwnedEntry $instance) -cne (Get-Hotpl8T3OwnedEntry $receipt.installedInstance)){throw 'T3 provider ownership changed; reconcile before delivery.'}
+        if((Get-Hotpl8T3OwnedEntry $instance) -cne (Get-Hotpl8T3OwnedEntry $receipt.installedInstance)){
+            if(Test-Hotpl8T3UsageAccessOnly $instance $receipt.installedInstance){
+                throw 'T3 provider ownership changed (usageAccess only). Reconcile before delivery.'
+            }
+            throw 'T3 provider ownership changed; reconcile before delivery.'
+        }
         $configPath=Join-Path $directory.FullName 'bridge-config.json'
         $config=Read-Hotpl8Json $configPath
         if(-not $config -or $config.schemaVersion -ne 1 -or [IO.Path]::GetFullPath($config.stateDirectory) -ne [IO.Path]::GetFullPath($StateDirectory)){throw 'T3 delivery state binding does not match.'}

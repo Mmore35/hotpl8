@@ -329,6 +329,33 @@ export async function main(config, args) {
         self.assertIn("ownership changed", status["reason"])
 
     @unittest.skipUnless(os.name == "nt", "Windows T3 delivery")
+    def test_t3_ownership_refusal_identifies_only_an_isolated_usage_permission_change(self):
+        self.t3_fixture()
+        self.assertEqual(d.update(self.root, self.github)["state"], "current")
+        settings = d.read(self.settings_path)
+        receipt_path = self.t3 / "receipt.json"
+        receipt = d.read(receipt_path)
+        original = receipt["installedInstance"]
+        permission = {"usageAccess": "fixture-private"}
+        specific = "T3 provider ownership changed (usageAccess only). Reconcile before delivery."
+        generic = "T3 provider ownership changed; reconcile before delivery."
+        for case, recorded, actual, reason in (
+            ("added", original, {**original, "displayName": "Fixture", **permission}, specific),
+            ("removed", {**original, **permission}, original, specific),
+            ("changed", {**original, **permission}, {**original, "usageAccess": False}, specific),
+            ("also edited", original, {**original, **permission, "privateKeyName": "fixture"}, generic),
+            ("reordered", {**original, **permission}, {**permission, **original}, generic),
+        ):
+            with self.subTest(case=case):
+                d.write(receipt_path, {**receipt, "installedInstance": recorded})
+                settings["providerInstances"]["hotpl8-codex"] = actual
+                d.write(self.settings_path, settings)
+                before = self.settings_path.read_bytes(), receipt_path.read_bytes()
+                self.assertEqual(d.update(self.root, self.github)["state"], "error")
+                self.assertEqual(d.read(self.root / "delivery-status.json")["reason"], reason)
+                self.assertEqual((self.settings_path.read_bytes(), receipt_path.read_bytes()), before)
+
+    @unittest.skipUnless(os.name == "nt", "Windows T3 delivery")
     def test_t3_removed_provider_does_not_get_reinstalled(self):
         self.t3_fixture()
         settings = d.read(self.settings_path)
