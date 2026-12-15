@@ -374,6 +374,10 @@ validates unchanged T3 provider ownership and state binding before enrollment.
 The provider's label (`displayName`), which T3 or its owner may set after setup,
 is not ownership: on Windows delivery ignores it and leaves it as it is. Any
 other change to the entry still stops delivery for the owner to reconcile.
+When the only ownership difference is the top-level `usageAccess` permission,
+the Windows delivery status names that field without showing its value.
+Other ownership mismatches keep the generic refusal. Delivery leaves the
+settings and receipt untouched in both cases.
 Configuration is switched atomically to an immutable bootstrap; its protocol-1
 dispatch also works with the predecessor's exported bridge entrypoint. Therefore
 interrupted activation and an older adapter's recovery only need the existing
