@@ -263,8 +263,9 @@ pub fn bar(value: f64, gain: f64, unknown: f64, size: usize, tone: Tone, reveal:
     spans
 }
 
-/// Two independent scales in one row. Where the line crosses a partial
-/// weekly cell, give the background that fraction of the health colour.
+/// The Fable line occupies the cell's glyph. Round the weekly edge under
+/// it to the nearest cell because a dim background looks like a refill.
+/// Uncovered cells retain their eighth-block precision.
 pub fn underline(track: Vec<Span>, length: usize) -> Vec<Span> {
     let mut left = length;
     let mut out = Vec::new();
@@ -277,11 +278,9 @@ pub fn underline(track: Vec<Span>, length: usize) -> Vec<Span> {
             continue;
         }
         let mut line = Span::new("▁".repeat(take), Tone::Lavender);
-        if let Some(index) = "▏▎▍▌▋▊▉█".chars().position(|c| span.text.starts_with(c)) {
-            line.background = Some(Tone::Rgb(BACKGROUND).mixed(span.tone, (index + 1) as f64 / 8.0));
-            if index >= 4 {
-                line.tone = Tone::Rgb([104, 65, 196]);
-            }
+        if span.text.starts_with(['▌', '▋', '▊', '▉', '█']) {
+            line.background = Some(span.tone);
+            line.tone = Tone::Rgb([104, 65, 196]);
         }
         out.push(line);
         if take < count {
@@ -565,6 +564,20 @@ mod tests {
         assert_eq!(lit(1.0), [4]);
         let returning = Tone::Mint.mixed(Tone::Rgb(BACKGROUND), 0.45);
         assert_eq!(bar(20.0, 40.0, 0.0, 10, Tone::Mint, 1.0, 0.0)[1].tone, returning.mixed(WHITE, 0.5));
+    }
+
+    #[test]
+    fn fable_underlines_leave_a_clean_weekly_edge() {
+        let draw = |weekly, length| underline(bar(weekly, 0.0, 0.0, 20, Tone::Mint, 1.0, -1.0), length);
+        // 98% Fable covers all 20 cells. At 87% the weekly edge falls at 17.4.
+        for (weekly, filled) in [(87.0, 17), (87.5, 18), (89.0, 18), (100.0, 20), (0.0, 0)] {
+            let row = draw(weekly, 20);
+            assert_eq!(shown(&row), "▁".repeat(20));
+            let backgrounds: Vec<_> = row.iter().flat_map(|s| s.text.chars().map(|_| s.background)).collect();
+            assert_eq!(backgrounds[..filled], vec![Some(Tone::Mint); filled]);
+            assert_eq!(backgrounds[filled..], vec![None; 20 - filled]);
+        }
+        assert_eq!(shown(&draw(87.0, 17)), format!("{}▍··", "▁".repeat(17)));
     }
 
     #[test]
