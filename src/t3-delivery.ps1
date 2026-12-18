@@ -1,5 +1,5 @@
 # T3 lifecycle adapter. Ownership comes from the installer receipt and unchanged
-# provider entry. A retained receipt for a removed provider is not enrollment.
+# launch configuration. A retained receipt for a removed provider is not enrollment.
 function Get-Hotpl8T3LauncherDigest([string]$Path){
     # git archive and Windows checkouts may package identical C# with LF/CRLF.
     # Compare decoded source, retaining every difference except newline encoding.
@@ -11,14 +11,18 @@ function Test-Hotpl8T3Path([string]$Left,[string]$Right){
     # returns long names. String comparison would silently omit an owned bridge.
     return [IO.Path]::GetFullPath($Left) -eq [IO.Path]::GetFullPath($Right)
 }
-# The provider entry HotPl8 owns, as compared with the receipt. The label
-# (displayName) is how T3's picker names the provider; T3 or its owner may set
-# or change it after setup recorded the entry, and it says nothing about which
-# program T3 starts. Every other field is compared whole, so any other edit
-# still stops delivery for the owner to reconcile.
+# Delivery only updates the bridge. Compare the launch contract in fixed
+# order so T3 preferences and JSON key order cannot stop automatic updates.
+# Setup and removal write settings and retain their stricter checks.
 function Get-Hotpl8T3OwnedEntry($Instance){
     if($null -eq $Instance){return 'null'}
-    $Instance|Select-Object -Property * -ExcludeProperty displayName|ConvertTo-Json -Depth 30 -Compress
+    [ordered]@{
+        driver=$Instance.driver
+        binaryPath=$Instance.config.binaryPath
+        homePath=$Instance.config.homePath
+        shadowHomePath=$Instance.config.shadowHomePath
+        launchArgs=$Instance.config.launchArgs
+    }|ConvertTo-Json -Depth 30 -Compress
 }
 function Get-Hotpl8T3Integrations([string]$InstallDirectory,[string]$StateDirectory){
     $parent=Join-Path $InstallDirectory 'integrations'
