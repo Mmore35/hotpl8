@@ -35,6 +35,14 @@ def closed(settings_path=None):
         raise DeliveryError('Quit T3 completely before changing its provider settings; active work was preserved')
 
 
+def launch_contract(instance):
+    # Keep in sync with Get-Hotpl8T3OwnedEntry. Only delivery is read-only
+    # with respect to T3 settings; removal still checks the entire entry.
+    config = instance['config']
+    return (instance.get('driver'), config.get('binaryPath'), config.get('homePath'),
+            config.get('shadowHomePath'), config.get('launchArgs'))
+
+
 def bindings(root):
     _, config = owned_config(root)
     for item in config.get('macosT3', []):
@@ -54,7 +62,7 @@ def bindings(root):
         if not connected:
             yield directory, receipt, None
             continue
-        if instance != receipt['installedInstance']:
+        if launch_contract(instance) != launch_contract(receipt['installedInstance']):
             raise DeliveryError('T3 provider settings changed; reconcile ownership before delivery')
         bridge = read(directory / 'bridge-config.json', {})
         if (bridge.get('schemaVersion') != 1 or bridge.get('deliveryRoot') != str(root)
