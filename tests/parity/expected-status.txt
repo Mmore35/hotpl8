@@ -1860,7 +1860,7 @@ CLAUDE: 92% available now (estimate); Account available - manual selection neede
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
   Next reset: +8% available at 2026-09-12T16:00:00.0000000+00:00; assumes no further consumption.
   Includes reserve allowance.
-CODEX: 11% available now (estimate); Ready for next launch; native launches; managed sessions need adoption evidence
+CODEX: 11% available now (estimate); Account available - selection held; native launches; managed sessions need adoption evidence
   Capacity: 11% available now (estimate); normal policy
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
   Next reset: +89% available at 2026-09-13T06:00:00.0000000+00:00; assumes no further consumption.
@@ -1870,7 +1870,7 @@ Claude: active slot 1 |
   Everyday [1] 5h 62% remaining | 7d 46% remaining | ok
   Everyday [1] 5h 62% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 83% remaining | ok
-Codex: next launch = personal (last collection chose work; refresh required) |  | observed 
+Codex: next launch = unavailable (last collection chose work; refresh required) |  | observed 
   Work [work] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 74% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Work [work] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -1946,7 +1946,7 @@ CLAUDE: 87% available now (estimate) / 76.8% weekly left; Ready; monitor only
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
   Next reset: +6.3% available at 2026-09-12T13:23:00.0000000+00:00; assumes no further consumption.
   Includes reserve allowance.
-CODEX: 46.4% available now (estimate) / 51% weekly left; Ready for next launch; native launches; managed sessions need adoption evidence
+CODEX: 46.4% available now (estimate) / 51% weekly left; Account available - selection held; native launches; managed sessions need adoption evidence
   Capacity: 46.4% available now (estimate) / 51% weekly left; normal policy
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
   Next reset: +18% available at 2026-09-12T14:00:00.0000000+00:00; assumes no further consumption.
@@ -2027,7 +2027,7 @@ CLAUDE: No account readable now; Unavailable now - see details; monitor only
   Capacity: No account readable now; normal policy
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
   Includes reserve allowance.
-CODEX: 11% available now (estimate); Ready for next launch; native launches; managed sessions need adoption evidence
+CODEX: 11% available now (estimate); Account available - selection held; native launches; managed sessions need adoption evidence
   Capacity: 11% available now (estimate); normal policy
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
   Next reset: +89% available at 2026-09-13T06:00:00.0000000+00:00; assumes no further consumption.
@@ -2087,7 +2087,7 @@ CLAUDE: 83.3% available now (estimate) / 83.3% weekly left; Account available - 
   Capacity: 83.3% available now (estimate) / 83.3% weekly left; normal policy
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
   Includes reserve allowance.
-CODEX: 4.4% available now (estimate) / 51% weekly left; Ready for next launch; native launches; managed sessions need adoption evidence
+CODEX: 4.4% available now (estimate) / 51% weekly left; Account available - selection held; native launches; managed sessions need adoption evidence
   Capacity: 4.4% available now (estimate) / 51% weekly left; normal policy
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
   Next reset: +60% available at 2026-09-12T14:00:00.0000000+00:00; assumes no further consumption.
@@ -2340,7 +2340,7 @@ CLAUDE: 87% available now (estimate) / 76.8% weekly left; Ready; monitor only
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
   Next reset: +6.3% available at 2026-09-12T13:23:00.0000000+00:00; assumes no further consumption.
   Includes reserve allowance.
-CODEX: 48.8% available now (estimate) / 51% weekly left; Ready for next launch; native launches; managed sessions need adoption evidence
+CODEX: 48.8% available now (estimate) / 51% weekly left; Account available - selection held; native launches; managed sessions need adoption evidence
   Capacity: 48.8% available now (estimate) / 51% weekly left; normal policy
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
   Next reset: +15.6% available at 2026-09-12T14:00:00.0000000+00:00; assumes no further consumption.
@@ -2572,7 +2572,7 @@ CLAUDE: 93.3% available now (estimate) / 76.8% weekly left; Ready; monitor only
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
   Next reset: +6.7% available at 2026-09-12T16:00:00.0000000+00:00; assumes no further consumption.
   Includes reserve allowance.
-CODEX: 40% available now (estimate) / 65.8% weekly left; Ready for next launch; native launches; managed sessions need adoption evidence
+CODEX: 40% available now (estimate) / 65.8% weekly left; Account available - selection held; native launches; managed sessions need adoption evidence
   Capacity: 40% available now (estimate) / 65.8% weekly left; normal policy
   Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
   Next reset: +60% available at 2026-09-12T14:00:00.0000000+00:00; assumes no further consumption.

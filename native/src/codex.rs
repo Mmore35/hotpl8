@@ -1,7 +1,7 @@
 //! The rules of src/providers/codex.ps1 that the status path reads, and the Codex lines
 //! of `hotpl8 status`.
 
-use crate::capacity::capacity_accounts;
+use crate::capacity::{capacity_accounts, fresh_timestamp};
 use crate::contract::provider_margin;
 use crate::critical::critical_decision;
 use crate::decision::{blocks, provider_decision};
@@ -86,7 +86,32 @@ pub fn next_codex_slot(codex: &V, part: &V, meter: &str, now: Dto) -> R<V> {
     if members.is_empty() {
         return Ok(V::Null);
     }
-    next_codex_decision(codex, &members, part, meter, now)?.g("targetSlot")
+    let decision = next_codex_decision(codex, &members, part, meter, now)?;
+    if choice_lapsed(codex, &members, part, meter, decision.path(&["critical", "active"])?.t()?, now)? {
+        return Ok(V::Null);
+    }
+    decision.g("targetSlot")
+}
+
+/// Whether the account the last collection chose no longer holds: a decision no longer
+/// looks at it (gone, disabled, listed twice), or it is unread, old or not admitted. No
+/// other account is then named in its place until a collection chooses again. Only text
+/// counts as a recorded choice: anything else in a state file is not HotPl8's, names none
+/// and must not stop the answer.
+fn choice_lapsed(codex: &V, members: &[V], part: &V, meter: &str, emergency: bool, now: Dto) -> R<bool> {
+    let mut chosen = codex.g("recommendations")?.gd(meter)?;
+    if !chosen.t()? && codex.g("defaultMeter")?.as_str().is_some_and(|named| named.eq_ignore_ascii_case(meter)) {
+        chosen = codex.g("recommendedSlot")?;
+    }
+    let Some(chosen) = chosen.as_str().filter(|id| !id.is_empty()) else { return Ok(false) };
+    for slot in members {
+        if slot.g("id")?.as_str().is_some_and(|id| id.eq_ignore_ascii_case(chosen)) {
+            return Ok(slot.g("status")?.ne_s("ok")?
+                || !fresh_timestamp(&slot.g("observedAt")?, now)?
+                || !codex_eligibility(slot, part, meter, now, emergency)?.eq_s("eligible")?);
+        }
+    }
+    Ok(true)
 }
 
 fn next_codex_decision(codex: &V, members: &[V], part: &V, meter: &str, now: Dto) -> R<V> {
@@ -183,6 +208,10 @@ pub fn codex_note(codex: &V, part: &V, meter: &str, now: Dto) -> R<Option<Note>>
 
     let target = decision.g("targetSlot")?;
     if target.t()? {
+        // Status asks for a refresh then, so no other account is described here.
+        if choice_lapsed(codex, &members, part, meter, emergency, now)? {
+            return Ok(None);
+        }
         let Some(row) = filter(&rows, |row| row.g("id")?.ceq(&target))?.first().cloned() else { return Ok(None) };
         let windows = quotable(&row)?;
         let Some(least) = least_left(&windows)? else { return Ok(None) };
@@ -326,11 +355,9 @@ pub fn format_codex_status(codex: &V, policy: &V, now: Dto) -> R<Vec<String>> {
         reasons.put(slot.g("id")?.s()?, reason)?;
     }
     // A cached selection is a historical decision. Choose again at display time,
-    // without polling or rewriting the snapshot, and say when the two differ. One that
-    // no longer holds stays refused: no other account is named in its place.
+    // without polling or rewriting the snapshot, and say when the two differ.
     let cached = if recommended.t()? { chosen.clone() } else { String::new() };
-    let lapsed = !cached.is_empty() && (reasons.find(&cached)?.is_none() || !reasons.get(&cached)?.in_s(&["ok", "eligible"])?);
-    if policy.t()? && !lapsed {
+    if policy.t()? {
         let next = next_codex_slot(codex, policy, &meter, now)?;
         chosen = if next.t()? { next.s()? } else { "unavailable".to_string() };
     }

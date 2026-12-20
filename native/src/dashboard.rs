@@ -1393,6 +1393,17 @@ pub mod tests {
     }
 
     #[test]
+    fn a_collected_codex_choice_that_lapsed_is_not_replaced_in_the_header() {
+        // Work was chosen and now has 4% of its week left, under the 5% buffer. Personal could be
+        // used, but a new collection has to say so.
+        let lapsed = STATUS.replace(r#""usedPercent":41,"anchorState":"observed-active","remainingPercent":59"#, r#""usedPercent":96,"anchorState":"observed-active","remainingPercent":4"#);
+        let text = rows(&frame(&parse(&lapsed, "").ok().unwrap(), &parse(POLICY, "").ok().unwrap(), noon(), &view(100, 60), &mut Tweens::default()).ok().unwrap()).join("\n");
+        assert!(!text.contains("next:"), "{text}");
+        assert!(!text.contains("NEXT LAUNCH"), "{text}");
+        assert!(rows(&drawn(&view(100, 60))).join("\n").contains("next: Work"));
+    }
+
+    #[test]
     fn narrow_fable_rows_align_and_keep_the_weekly_reset_readable() {
         let now = noon();
         let policy = parse(POLICY, "").ok().unwrap();
