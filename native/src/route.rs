@@ -4,9 +4,10 @@
 //! never logged, never kept, and a refusal names a fixed code and no more.
 
 use crate::capacity::capacity_accounts;
+use crate::codex::buffer_hold;
 use crate::codex_collect::codex_buckets;
 use crate::codex_read::{read_home_as, Account, Asked, HomeRead, Search, READ_BUDGET_MS};
-use crate::contract::{age_seconds, setting};
+use crate::contract::{age_seconds, provider_margin, setting};
 use crate::control::{action_authorization, control_snapshot, provider_action_context};
 use crate::decision::provider_decision;
 use crate::display::packaged_data;
@@ -144,8 +145,51 @@ fn connected(home: &str, prior: &V, part: &V, now: Dto) -> Option<Account> {
         auth: Some(crate::codex_read::Auth { access_token, account_id }) })
 }
 
+/// What a refusal may say beside its code when the buffer alone held the request: the
+/// windows of the account nearest to use, as percentages. No name, path or credential. Any
+/// configured account that is missing here, or held for another reason, says nothing.
+fn hold(route: &Route, considered: &[V], part: &V, policy: &V, meter: &str, request: &V) -> R<Option<V>> {
+    let disabled = part.g("disabled")?;
+    let in_use = |row: &V| -> R<bool> { Ok(!row.g("id")?.is_in(&disabled)?) };
+    let accounts = filter(considered, in_use)?;
+    if accounts.len() != filter(&part.g("slots")?.arr(), in_use)?.len() {
+        return Ok(None);
+    }
+    let decided = decision(route, &accounts, part, policy, meter, request, (route.clock)()?)?;
+    // A safety file that cannot be read, or a kept account that is gone, is the reason
+    // itself: the buffer is not.
+    if decided.g("suppressionReason")?.ne_s("unavailable")? {
+        return Ok(None);
+    }
+    let emergency = decided.path(&["critical", "active"])?.t()?;
+    let Some((row, binding)) = buffer_hold(part, &decided.g("accounts")?.arr(), emergency)? else { return Ok(None) };
+    let mut windows = Vec::new();
+    for window in binding.iter().take(4) {
+        let role = window.g("role")?;
+        let name = if role.eq_s("weekly")? {
+            "weekly"
+        } else if role.eq_s("short")? {
+            "short"
+        } else {
+            "other"
+        };
+        windows.push(obj! {
+            "window" => name,
+            "leftPercent" => window.g("remainingPercent")?,
+            "bufferPercent" => provider_margin(part, &row, window, emergency)?,
+        });
+    }
+    Ok(Some(obj! {"version" => 1, "reason" => "usage_buffer", "reserve" => row.g("reserve")?.t()?, "emergency" => emergency, "windows" => windows}))
+}
+
+/// The account a request is given, or how it was refused, without what a refusal says.
+#[cfg(test)]
+fn chosen(route: &Route, request: &V) -> R<V> {
+    admitted(route, request, &mut None)
+}
+
 /// Get-Hotpl8CodexRoute: the account this request is given, with its sign-in.
-pub fn chosen(route: &Route, request: &V) -> R<V> {
+fn admitted(route: &Route, request: &V, held: &mut Option<V>) -> R<V> {
     let began = (route.elapsed)();
     let spent = || (route.elapsed)() - began;
     if !request.is_obj() {
@@ -235,6 +279,10 @@ pub fn chosen(route: &Route, request: &V) -> R<V> {
     // has not been read: it is set aside while the others are tried, and tried again until
     // the time is up.
     let same = |left: &str, right: &str| left.eq_ignore_ascii_case(right);
+    // Every account as it was last judged, kept when it is dropped from the choice, so that
+    // a refusal can still say why. One that could not be read leaves the reason unsaid.
+    let mut considered = rows.clone();
+    let mut unread = false;
     let mut validated: Vec<(String, Rc<Account>)> = Vec::new();
     let mut busy: Vec<V> = Vec::new();
     let mut locked: Vec<String> = Vec::new();
@@ -256,6 +304,9 @@ pub fn chosen(route: &Route, request: &V) -> R<V> {
             let reason = first.g("suppressionReason")?;
             if reason.in_s(&["monitor_only", "automation_paused", "switching_disabled", "selection_held", "binding_unknown"])? {
                 return fail(format!("routing_{}", reason.s()?));
+            }
+            if !unread {
+                *held = hold(route, &considered, &part, &policy, &meter, request).ok().flatten();
             }
             return fail("routing_unavailable");
         }
@@ -332,6 +383,7 @@ pub fn chosen(route: &Route, request: &V) -> R<V> {
             None => false,
         };
         let auth = account.as_ref().and_then(|account| account.auth.as_ref());
+        unread |= !valid;
         if refresh {
             let signed = auth.map_or(V::Null, |auth| V::s_of(&auth.account_id));
             if !valid || signed.cne(&request.g("accountId")?)? {
@@ -349,6 +401,8 @@ pub fn chosen(route: &Route, request: &V) -> R<V> {
                     "buckets" => codex_buckets(&account.quota, &old.g("buckets")?, read_now)?,
                 };
                 rows = named(&rows, &selected, false)?;
+                considered = named(&considered, &selected, false)?;
+                considered.push(current.clone());
                 rows.push(current);
             }
             let second = decision(route, &rows, &part, &policy, &meter, request, read_now)?;
@@ -404,6 +458,9 @@ pub fn chosen(route: &Route, request: &V) -> R<V> {
             return fail("routing_refresh_failed");
         }
     }
+    if locked.is_empty() && !unread {
+        *held = hold(route, &considered, &part, &policy, &meter, request).ok().flatten();
+    }
     fail(if locked.is_empty() { "routing_unavailable" } else { "routing_account_busy" })
 }
 
@@ -412,12 +469,14 @@ pub fn chosen(route: &Route, request: &V) -> R<V> {
 /// the request, the account, the home or what Codex said. Work nobody waits for that found
 /// the lock held was passed over, not refused, and leaves no line. Nor does a request when
 /// HotPl8 has no Codex account: T3 asks at every start, and nothing has failed.
+/// A turn the buffer alone held also says so, beside the code an older bridge reads.
 pub fn answered(route: &Route, line: Option<&str>) -> (String, bool) {
     let mut request = V::Null;
+    let mut held = None;
     let answer = || -> R<String> {
         let Some(line) = line.filter(|line| !line.is_empty() && length(line) <= LINE_UNITS) else { return fail("routing_invalid_request") };
         request = json::parse_foreign(line)?;
-        json::compact(&chosen(route, &request)?, 12)
+        json::compact(&admitted(route, &request, &mut held)?, 12)
     }();
     let stop = match answer {
         Ok(line) => return (line, true),
@@ -432,7 +491,9 @@ pub fn answered(route: &Route, line: Option<&str>) -> (String, bool) {
     if !passed_over && code != "routing_not_set_up" {
         files::event(route.directory, code, None);
     }
-    (format!(r#"{{"error":"{code}"}}"#), false)
+    let detail = held.filter(|_| code == "routing_unavailable").and_then(|held| json::compact(&held, 4).ok());
+    let detail = detail.map_or(String::new(), |held| format!(r#","detail":{held}"#));
+    (format!(r#"{{"error":"{code}"{detail}}}"#), false)
 }
 
 struct Started {
@@ -512,6 +573,7 @@ pub fn started(arguments: &[OsString]) -> Result<bool, String> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::codex::codex_note;
     use crate::codex_read::Auth;
     use crate::files::tests::{let_go, scratch, Scratch};
     use std::cell::{Cell, RefCell};
@@ -634,6 +696,16 @@ pub mod tests {
                 .map(|id| obj! {"id" => *id, "status" => status, "observedAt" => at(read_age), "defaultModel" => "fixture-model", "buckets" => codex_buckets(&limits(10), &V::Null, noon()).ok().unwrap()})
                 .collect();
             let codex = obj! {"observedAt" => at(age), "recommendations" => obj! {"codex" => "a"}, "slots" => rows};
+            self.save("status.json", &obj! {"providers" => obj! {"codex" => codex}});
+        }
+
+        /// A fresh collection that found each account with this much of its week used.
+        pub fn collected_at(&self, a: i32, b: i32) {
+            let rows: Vec<V> = [("a", a), ("b", b)]
+                .iter()
+                .map(|(id, used)| obj! {"id" => *id, "status" => "ok", "observedAt" => noon().o(), "defaultModel" => "fixture-model", "buckets" => codex_buckets(&limits(*used), &V::Null, noon()).ok().unwrap()})
+                .collect();
+            let codex = obj! {"observedAt" => noon().o(), "slots" => rows};
             self.save("status.json", &obj! {"providers" => obj! {"codex" => codex}});
         }
 
@@ -1318,5 +1390,276 @@ pub mod tests {
         for wrong in [&["--root", &root][..], &["--state", &state], &["--root", &root, "--state", &state, "--state", &state], &["--root", &root, "--state", &state, "--codex"], &["--root", &root, "--state", &state, "--refresh"]] {
             assert!(spelled(&words(wrong)).is_none(), "{wrong:?}");
         }
+    }
+
+    /// What Codex says of an account with both windows: the five-hour one first.
+    fn both(five_used: i32, week_used: i32) -> V {
+        let (soon, later) = (noon().unix_seconds() + 1800, noon().unix_seconds() + 3600);
+        let quota = format!(r#"{{"rateLimits":{{"limitId":"codex","primary":{{"usedPercent":{five_used},"windowDurationMins":300,"resetsAt":{soon}}},"secondary":{{"usedPercent":{week_used},"windowDurationMins":10080,"resetsAt":{later}}},"spendControlReached":false}}}}"#);
+        json::parse(&quota, "").ok().unwrap()
+    }
+
+    /// One account, `a`, chosen by the soonest reset, as a single subscription is set up.
+    fn alone() -> Lab {
+        let lab = Lab::new();
+        let slots = lab.policy.g("codex").ok().unwrap().g("slots").ok().unwrap().arr();
+        lab.accounts("slots", vec![slots[0].clone()].into());
+        lab.accounts("prefer", vec![V::s_of("a")].into());
+        lab.accounts("order", "soonest-reset".into());
+        lab
+    }
+
+    /// The limits `a` reports, both to the last collection and to the read of a request.
+    fn asked_at(lab: &Lab, quota: &V) -> R<V> {
+        let row = obj! {"id" => "a", "status" => "ok", "observedAt" => noon().o(), "defaultModel" => "fixture-model", "buckets" => codex_buckets(quota, &V::Null, noon()).ok().unwrap()};
+        let codex = obj! {"observedAt" => noon().o(), "recommendedSlot" => V::Null, "slots" => vec![row]};
+        lab.save("status.json", &obj! {"providers" => obj! {"codex" => codex}});
+        lab.tried(&lab.asks(r#""operation":"select""#), &|id, _, _| {
+            let mut read = lab.fresh(id);
+            if let Ok(account) = &mut read.outcome {
+                account.quota = quota.clone();
+            }
+            read
+        })
+    }
+
+    fn emergency(enter: i32, exit: i32) -> V {
+        obj! {"enabled" => true, "enterPercent" => enter, "exitPercent" => exit, "drainToZero" => true}
+    }
+
+    /// The buffer that held an account at 4% left, and each setting that does or does not
+    /// let that allowance be used. A refusal by margin is made before anything is read.
+    #[test]
+    fn a_margin_holds_the_last_of_an_allowance_until_the_setting_lets_it_be_used() {
+        let original: fn(&Lab) = |_| {};
+        let no_weekly: fn(&Lab) = |lab| {
+            lab.accounts("margin7d", 0.into());
+            lab.accounts("margin7dWork", 0.into());
+        };
+        let early: fn(&Lab) = |lab| lab.accounts("critical", emergency(10, 15));
+        let late: fn(&Lab) = |lab| lab.accounts("critical", emergency(25, 30));
+        let profiles = [("original", original), ("no weekly margin", no_weekly), ("critical 10/15", early), ("critical 25/30", late)];
+        // Five-hour used, or none reported; weekly used; which profiles admit.
+        let matrix: [(Option<i32>, i32, [bool; 4]); 10] = [
+            (None, 94, [true, true, true, true]),
+            (None, 95, [true, true, true, true]),
+            (None, 96, [false, true, true, true]),
+            (None, 99, [false, true, true, true]),
+            (None, 100, [false, false, false, false]),
+            (Some(76), 20, [false, false, false, true]),
+            (Some(85), 20, [false, false, false, true]),
+            (Some(90), 20, [false, false, true, true]),
+            (Some(100), 20, [false, false, false, false]),
+            (Some(10), 100, [false, false, false, false]),
+        ];
+        for (five, week, admits) in matrix {
+            for ((name, set), admitted) in profiles.iter().zip(admits) {
+                let lab = alone();
+                set(&lab);
+                let quota = five.map_or_else(|| limits(week), |five| both(five, week));
+                let answer = code(asked_at(&lab, &quota));
+                let expected = if admitted { "given a" } else { "routing_unavailable" };
+                assert_eq!(answer, expected, "{five:?}/{week} {name}");
+                assert_eq!(lab.reads("a"), usize::from(admitted), "{five:?}/{week} {name}");
+            }
+        }
+    }
+
+    /// A turn held by the buffer alone says so, whether the collection or the fresh read
+    /// found it. Anything else in the way leaves the code to speak for itself.
+    #[test]
+    fn a_turn_the_buffer_holds_says_so_and_nothing_else_does() {
+        let held = |left: i32| format!(r#"{{"error":"routing_unavailable","detail":{{"version":1,"reason":"usage_buffer","reserve":false,"emergency":false,"windows":[{{"window":"weekly","leftPercent":{left},"bufferPercent":5}}]}}}}"#);
+        let bare = r#"{"error":"routing_unavailable"}"#;
+        let answer = |lab: &Lab, read: &dyn Fn(&str, &Asked, u64) -> HomeRead| lab.route(read, |route| answered(route, Some(&lab.line(r#""operation":"select""#)))).0;
+        let low = |a: i32, b: i32| {
+            let lab = Lab::new();
+            lab.uses("a", a);
+            lab.uses("b", b);
+            lab.collected_at(a, b);
+            lab
+        };
+
+        let lab = low(96, 97);
+        assert_eq!(answer(&lab, &|id, _, _| lab.fresh(id)), held(4));
+        assert!(lab.reads.borrow().is_empty());
+        assert_eq!(code(lab.given(&lab.asks(r#""operation":"select""#))), "routing_unavailable");
+
+        // The collection had room and the fresh read did not.
+        let lab = Lab::new();
+        lab.uses("a", 96);
+        lab.uses("b", 96);
+        assert_eq!(answer(&lab, &|id, _, _| lab.fresh(id)), held(4));
+        assert_eq!((lab.reads("a"), lab.reads("b")), (1, 1));
+
+        // One that could not be read, one that is not enrolled, or nothing left at all.
+        let lab = Lab::new();
+        lab.uses("b", 96);
+        assert_eq!(answer(&lab, &|id, _, _| if id == "a" { failed("authentication_required") } else { lab.fresh(id) }), bare);
+        let lab = low(96, 96);
+        lab.recorded(&[("a", "binding", "changed")]);
+        assert_eq!(answer(&lab, &|id, _, _| lab.fresh(id)), bare);
+        let lab = low(100, 100);
+        assert_eq!(answer(&lab, &|id, _, _| lab.fresh(id)), bare);
+
+        // A kept account that is gone, or a safety file that cannot be read, is the reason.
+        let lab = low(96, 96);
+        lab.until("hold.json");
+        let kept = lab.line(r#""operation":"select","previousSlot":"gone""#);
+        assert_eq!(lab.route(&|id, _, _| lab.fresh(id), |route| answered(route, Some(&kept))).0, bare);
+        let lab = low(96, 96);
+        std::fs::write(lab.directory.join("automation-pause.json"), "{").unwrap();
+        assert_eq!(answer(&lab, &|id, _, _| lab.fresh(id)), bare);
+
+        // A parked account is not waited for.
+        let lab = low(10, 96);
+        lab.accounts("disabled", vec![V::s_of("a")].into());
+        assert_eq!(answer(&lab, &|id, _, _| lab.fresh(id)), held(4));
+    }
+
+    /// The last of a week as seven chats meet it: what is admitted, what the refusal and
+    /// status say, the offered setting taking effect before anything is collected again,
+    /// and the refill.
+    #[test]
+    fn the_last_of_an_allowance_is_held_or_used_alike_by_every_chat() {
+        let lab = Lab::new();
+        let noted = |lab: &Lab| {
+            let status = json::read_or_null(&lab.directory.join("status.json")).path(&["providers", "codex"]).ok().unwrap();
+            let part = lab.policy.g("codex").ok().unwrap();
+            codex_note(&status, &part, "codex", noon()).ok().unwrap().map(|note| note.headline)
+        };
+        let left = |percent: i32| {
+            lab.uses("a", 100 - percent);
+            lab.uses("b", 100 - percent);
+            lab.collected_at(100 - percent, 100 - percent);
+        };
+        let seven = |lab: &Lab| {
+            let mut answers: Vec<String> = (0..7)
+                .map(|_| lab.route(&|id, _, _| lab.fresh(id), |route| {
+                    let (line, given) = answered(route, Some(&lab.line(r#""operation":"select""#)));
+                    if given { "given".to_string() } else { line }
+                }))
+                .collect();
+            answers.dedup();
+            assert_eq!(answers.len(), 1, "{answers:?}");
+            answers.remove(0)
+        };
+        for percent in [6, 5] {
+            left(percent);
+            assert_eq!(seven(&lab), "given", "{percent}");
+        }
+        left(4);
+        assert!(seven(&lab).contains(r#""reason":"usage_buffer""#));
+        assert_eq!(noted(&lab).as_deref(), Some("Held · 4% weekly left · 5% buffer."));
+
+        // The setting a person accepts, with nothing collected again.
+        let offered = crate::doctor::allowance(&lab.policy).ok().unwrap()[0].g("proposed").ok().unwrap();
+        lab.accounts("critical", offered);
+        assert_eq!(seven(&lab), "given");
+        assert_eq!(noted(&lab).as_deref(), Some("Ready · 4% weekly left."));
+
+        left(1);
+        assert_eq!(seven(&lab), "given");
+        left(0);
+        assert_eq!(seven(&lab), r#"{"error":"routing_unavailable"}"#);
+        assert_eq!(noted(&lab).as_deref(), Some("Weekly allowance used."));
+        left(90);
+        assert_eq!(seven(&lab), "given");
+        assert_eq!(noted(&lab), None);
+    }
+
+    /// Letting the last of an allowance be used takes away a margin and nothing else.
+    #[test]
+    fn using_the_remaining_allowance_passes_no_other_guard() {
+        let low = || {
+            let lab = Lab::new();
+            lab.accounts("critical", emergency(25, 30));
+            lab.uses("a", 96);
+            lab.uses("b", 100);
+            lab.collected_at(96, 100);
+            lab
+        };
+        let request = |lab: &Lab| lab.asks(r#""operation":"select""#);
+        let lab = low();
+        assert_eq!(slot(lab.given(&request(&lab))), "a");
+
+        // Used up between the collection and the read.
+        lab.uses("a", 100);
+        assert_eq!(code(lab.given(&request(&lab))), "routing_unavailable");
+        assert_eq!(lab.reads("a"), 1);
+
+        let lab = low();
+        lab.collected("ok", 901, 901);
+        assert_eq!(code(lab.given(&request(&lab))), "routing_stale");
+
+        for change in ["disabled", "binding", "reserve"] {
+            let lab = low();
+            match change {
+                "disabled" => lab.accounts("disabled", vec![V::s_of("a")].into()),
+                "binding" => lab.recorded(&[("a", "binding", "changed")]),
+                _ => lab.accounts("reserve", vec![V::s_of("a")].into()),
+            }
+            assert_eq!(code(lab.given(&request(&lab))), "routing_unavailable", "{change}");
+            assert!(lab.reads.borrow().is_empty(), "{change}");
+        }
+
+        // Fresh limits that name another meter only say nothing of this one.
+        let lab = low();
+        let other = |id: &str, _: &Asked, _: u64| {
+            let mut read = lab.fresh(id);
+            if let Ok(account) = &mut read.outcome {
+                account.quota = json::parse(&json::write(&account.quota, 9).ok().unwrap().replace("\"codex\"", "\"codex_other\""), "").ok().unwrap();
+            }
+            read
+        };
+        assert_eq!(code(lab.tried(&request(&lab), &other)), "routing_unavailable");
+
+        let lab = low();
+        lab.recorded(&[("b", "identityKey", "identity-a")]);
+        assert_eq!(code(lab.given(&request(&lab))), "routing_duplicate_identity");
+
+        let lab = low();
+        assert_eq!(code(lab.tried(&request(&lab), &|_, _, _| failed("home_busy"))), "routing_account_busy");
+
+        let lab = low();
+        let spent = |id: &str, _: &Asked, _: u64| {
+            let mut read = lab.fresh(id);
+            if let Ok(account) = &mut read.outcome {
+                account.quota = json::parse(&json::write(&account.quota, 9).ok().unwrap().replace("\"spendControlReached\": false", "\"spendControlReached\": true").replace("\"spendControlReached\":false", "\"spendControlReached\":true"), "").ok().unwrap();
+            }
+            read
+        };
+        assert_eq!(code(lab.tried(&request(&lab), &spent)), "routing_unavailable");
+
+        let lab = low();
+        lab.until("hold.json");
+        assert_eq!(code(lab.given(&request(&lab))), "routing_binding_unknown");
+
+        let lab = low();
+        lab.automate();
+        lab.until("automation-pause.json");
+        let ongoing = lab.asks(r#""operation":"select","intent":"rebind","previousSlot":"b""#);
+        assert_eq!(code(lab.given(&ongoing)), "routing_automation_paused");
+        // A running session still has its own sign-in renewed.
+        assert_eq!(slot(lab.given(&lab.asks(r#""operation":"refresh","previousSlot":"a","accountId":"a""#))), "a");
+    }
+
+    #[test]
+    fn emergency_use_takes_the_larger_allowance_and_keeps_its_dwell() {
+        let chosen = |a: i32, b: i32, members: &str| {
+            let lab = Lab::new();
+            lab.accounts("critical", emergency(25, 30));
+            lab.uses("a", a);
+            lab.uses("b", b);
+            lab.collected_at(a, b);
+            code(lab.given(&lab.asks(&format!(r#""operation":"select"{members}"#))))
+        };
+        assert_eq!(chosen(96, 10, ""), "given b");
+        assert_eq!(chosen(96, 99, ""), "given a");
+        assert_eq!(chosen(96, 100, ""), "given a");
+        assert_eq!(chosen(100, 100, ""), "routing_unavailable");
+        let since = |seconds: i64| format!(r#","previousSlot":"a","criticalState":{{"active":true,"selected":"a","selectedAt":"{}"}}"#, noon().plus_seconds(-seconds).ok().unwrap().o());
+        assert_eq!(chosen(98, 94, &since(60)), "given a");
+        assert_eq!(chosen(98, 94, &since(901)), "given b");
     }
 }

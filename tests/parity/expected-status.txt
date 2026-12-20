@@ -111,7 +111,8 @@ STALE: refresh before relying on these readings.
 Claude: active slot 1 | 
   Everyday [1] 5h 62% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 83% remaining | ok
-Codex: next launch = unavailable |  | observed 
+Codex: next launch = unavailable (last collection chose work; refresh required) |  | observed 
+  Held · no current reading. Run hotpl8 refresh.
   Work [work] stale | quota observed 2026-09-12T11:40:00.0000000+00:00
     codex: observed | 5h 74% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] stale | quota observed 2026-09-12T11:40:00.0000000+00:00
@@ -131,7 +132,8 @@ STALE: refresh before relying on these readings.
 Claude: active slot 1 | 
   Everyday [1] 5h 62% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 83% remaining | ok
-Codex: next launch = unavailable |  | observed 
+Codex: next launch = unavailable (last collection chose work; refresh required) |  | observed 
+  Held · no current reading. Run hotpl8 refresh.
   Work [work] stale | quota observed 2026-09-12T12:02:00.0000000+00:00
     codex: observed | 5h 74% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] stale | quota observed 2026-09-12T12:02:00.0000000+00:00
@@ -172,7 +174,8 @@ STALE: refresh before relying on these readings.
 Claude: active slot 1 | 
   Everyday [1] 5h 62% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 83% remaining | ok
-Codex: next launch = unavailable |  | observed 
+Codex: next launch = unavailable (last collection chose work; refresh required) |  | observed 
+  Held · no current reading. Run hotpl8 refresh.
   Work [work] stale | quota observed 2026-09-12T11:44:59.0000000+00:00
     codex: observed | 5h 74% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] stale | quota observed 2026-09-12T11:44:59.0000000+00:00
@@ -917,7 +920,8 @@ CODEX: 11% available now (estimate) / 11% weekly left; Held back - every account
   Next reset: +89% available at 2026-09-13T06:00:00.0000000+00:00; assumes no further consumption.
 Weekly headroom is weighted by plan size, not a token budget. Short/model limits determine readiness.
 HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
-Codex: next launch = work |  | observed 
+Codex: next launch = unavailable (last collection chose work; refresh required) |  | observed 
+  Held · 11% weekly left · 20% buffer. Use remaining allowance or keep the buffer.
   Work [work] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 74% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] below_margin | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -932,7 +936,7 @@ CODEX: No accounts enabled; No accounts enabled; native launches; managed sessio
   Membership: 0 enabled; 0 disabled; 0 duplicate entries excluded.
 Weekly headroom is weighted by plan size, not a token budget. Short/model limits determine readiness.
 HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
-Codex: next launch = work |  | observed 
+Codex: next launch = unavailable (last collection chose work; refresh required) |  | observed 
   Work [work] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 74% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] below_margin | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -947,7 +951,7 @@ CODEX: No accounts enabled; No accounts enabled; native launches; managed sessio
   Membership: 0 enabled; 2 disabled; 0 duplicate entries excluded.
 Weekly headroom is weighted by plan size, not a token budget. Short/model limits determine readiness.
 HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
-Codex: next launch = work |  | observed 
+Codex: next launch = unavailable (last collection chose work; refresh required) |  | observed 
   Work [work] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 74% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] below_margin | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -1066,7 +1070,7 @@ HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
 Claude: active slot 1 | 
   Everyday [1] 5h 62% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 83% remaining | ok
-Codex: next launch = unavailable |  | observed 
+Codex: next launch = unavailable (last collection chose work; refresh required) |  | observed 
   Work [work] disabled | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 74% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] disabled | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -1413,7 +1417,8 @@ HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
 Claude: active slot 1 | 
   Everyday [1] 5h 9% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 3% remaining | ok
-Codex: next launch = unavailable |  | observed 
+Codex: next launch = unavailable (last collection chose work; refresh required) |  | observed 
+  Held · 10% 5-hour left · 25% buffer. Use remaining allowance or keep the buffer.
   Work [work] below_margin | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 10% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] below_margin | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -1495,7 +1500,7 @@ HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
 Claude: active slot 2 | 
   Everyday [1] 5h 62% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 83% remaining | ok
-Codex: next launch = personal |  | observed 
+Codex: next launch = work (last collection chose personal; refresh required) |  | observed 
   Work [work] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 74% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -1535,7 +1540,7 @@ HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
 Claude: active slot 2 | 
   Everyday [1] 5h 62% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 83% remaining | ok
-Codex: next launch = personal |  | observed 
+Codex: next launch = work (last collection chose personal; refresh required) |  | observed 
   Work [work] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 74% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -1575,7 +1580,7 @@ HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
 Claude: active slot 2 | 
   Everyday [1] 5h 62% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 83% remaining | ok
-Codex: next launch = personal |  | observed 
+Codex: next launch = work (last collection chose personal; refresh required) |  | observed 
   Work [work] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 74% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -1616,6 +1621,7 @@ Claude: active slot 1 |
   Everyday [1] 5h 15% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 8% remaining | ok
 Codex: next launch = work |  | observed 
+  Ready · 22% 5-hour left. A long turn may hit the limit.
   Work [work] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 22% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -1636,6 +1642,7 @@ Claude: active slot 1 |
   Everyday [1] 5h 15% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 8% remaining | ok
 Codex: next launch = work |  | observed 
+  Ready · 22% 5-hour left. A long turn may hit the limit.
   Work [work] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 22% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -1656,6 +1663,7 @@ Claude: active slot 1 |
   Everyday [1] 5h 15% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 8% remaining | ok
 Codex: next launch = work |  | observed 
+  Ready · 22% 5-hour left. A long turn may hit the limit.
   Work [work] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 22% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -1676,6 +1684,7 @@ Claude: active slot 1 |
   Everyday [1] 5h 15% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 8% remaining | ok
 Codex: next launch = work |  | observed 
+  Ready · 22% 5-hour left. A long turn may hit the limit.
   Work [work] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 22% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -1861,7 +1870,7 @@ Claude: active slot 1 |
   Everyday [1] 5h 62% remaining | 7d 46% remaining | ok
   Everyday [1] 5h 62% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 83% remaining | ok
-Codex: next launch = work |  | observed 
+Codex: next launch = personal (last collection chose work; refresh required) |  | observed 
   Work [work] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 74% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Work [work] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -1946,7 +1955,7 @@ HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
 Claude: active slot 1 | 
   Everyday [1] 5h 62% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 83% remaining | ok
-Codex: next launch = unavailable |  | observed 
+Codex: next launch = unavailable (last collection chose work; refresh required) |  | observed 
   Work [work] window_malformed | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 70% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -1987,7 +1996,7 @@ HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
 Claude: active slot 1 | 
   Everyday [1] 5h 62% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 83% remaining | ok
-Codex: next launch = work |  | observed 
+Codex: next launch = personal (last collection chose work; refresh required) |  | observed 
   Work [work] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 74% remaining; reset 09-12 11:59 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -2006,7 +2015,8 @@ HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
 Claude: active slot 1 | 
   Everyday [1] 5h 62% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 83% remaining | ok
-Codex: next launch = unavailable |  | observed 
+Codex: next launch = unavailable (last collection chose work; refresh required) |  | observed 
+  Held · no current reading. Run hotpl8 refresh.
   Work [work] reset_unconfirmed | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 74% remaining; reset 09-12 11:58 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] reset_unconfirmed | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -2026,7 +2036,7 @@ HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
 Claude: active slot 1 | 
   Everyday [1] 5h unknown | 7d unknown | ok
   Reserve [2] 5h unknown | 7d unknown | ok
-Codex: next launch = unavailable |  | observed 
+Codex: next launch = unavailable (last collection chose work; refresh required) |  | observed 
   Work [work] unknown | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed |  | warm: 
   Personal [personal] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -2086,7 +2096,7 @@ HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
 Claude: active slot 1 | 
   Everyday [1] 5h 0% remaining | 7d 0% remaining | ok
   Reserve [2] 5h 100% remaining | 7d 100% remaining | ok
-Codex: next launch = unavailable |  | observed 
+Codex: next launch = unavailable (last collection chose work; refresh required) |  | observed 
   Work [work] below_margin | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 0% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -2339,7 +2349,7 @@ HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
 Claude: active slot 1 | 
   Everyday [1] 5h 62% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 83% remaining | ok
-Codex: next launch = unavailable |  | observed 
+Codex: next launch = unavailable (last collection chose work; refresh required) |  | observed 
   Work [work] below_margin | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 74% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00
@@ -2571,7 +2581,7 @@ HotPl8 | generated 2026-09-12T11:59:18.0000000+00:00
 Claude: active slot 1 | 
   Everyday [1] 5h 99.99999% remaining | 7d 46% remaining | ok
   Reserve [2] 5h 92% remaining | 7d 83% remaining | ok
-Codex: next launch = unavailable |  | observed 
+Codex: next launch = unavailable (last collection chose work; refresh required) |  | observed 
   Work [work] below_margin | quota observed 2026-09-12T11:59:18.0000000+00:00
     codex: observed | 5h 5.00000000016598E-05% remaining; reset 09-12 14:00 +00:00 (observed-active) | 7d 59% remaining; reset 09-15 12:00 +00:00 (observed-active) | warm: 
   Personal [personal] eligible | quota observed 2026-09-12T11:59:18.0000000+00:00

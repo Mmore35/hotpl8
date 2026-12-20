@@ -46,5 +46,28 @@ Check 'CLI status and explain re-evaluate policy and clock without collecting' {
         if((Split-Path $full -Parent) -eq [IO.Path]::GetTempPath().TrimEnd('\','/') -and (Split-Path $full -Leaf) -match '^hotpl8-overview-[a-f0-9]{32}$'){Remove-Item -LiteralPath $full -Recurse -Force}
     }
 }
+Check 'CLI status says why Codex is held near its limit, and stops when there is room' {
+    $dir=Join-Path ([IO.Path]::GetTempPath()) ('hotpl8-overview-'+[guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($dir)
+    try {
+        $policy=Copy-Value $p;$policy|Add-Member NoteProperty schemaVersion 2
+        Write-Hotpl8Text (Join-Path $dir 'policy.json') ($policy|ConvertTo-Json -Depth 24)
+        $c=Copy-Value $s;$at=[datetimeoffset]::UtcNow
+        $c.generatedAt=$at.ToString('o');$c.providers.codex.slots[0].observedAt=$at.ToString('o')
+        $c.providers.codex|Add-Member NoteProperty defaultMeter codex
+        $window=$c.providers.codex.slots[0].buckets.codex.windows.'10080'
+        $window.resetsAt=$at.AddDays(2).ToUnixTimeSeconds()
+        foreach($case in @(@(4,$true),@(40,$false))){
+            $window.remainingPercent=$case[0];$window.usedPercent=100-$case[0]
+            Write-Hotpl8Text (Join-Path $dir 'status.json') ($c|ConvertTo-Json -Depth 24)
+            $output=@(& (Get-Hotpl8PowerShell) -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'hotpl8.ps1') status -StateDirectory $dir) -join "`n"
+            Assert ($LASTEXITCODE -eq 0)
+            Assert (($output -cmatch 'Held .{1,4} 4% weekly left .{1,4} 5% buffer\.') -eq $case[1])
+        }
+    }finally{
+        $full=[IO.Path]::GetFullPath($dir)
+        if((Split-Path $full -Parent) -eq [IO.Path]::GetTempPath().TrimEnd('\','/') -and (Split-Path $full -Leaf) -match '^hotpl8-overview-[a-f0-9]{32}$'){Remove-Item -LiteralPath $full -Recurse -Force}
+    }
+}
 'passed='+$script:passed+' failed='+$script:failed
 if($script:failed){exit 1}

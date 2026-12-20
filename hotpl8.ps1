@@ -271,7 +271,11 @@ try {
             Invoke-Hotpl8Onboarding $StateDirectory $OnboardingAction $OperationId $chosenProvider $CandidateId -NewAccount:($NewAccount -or $Command -eq 'add') -AllowInstall:$InstallDependencies -DeviceCode:$DeviceCode -Code $SignInCode|ConvertTo-Json -Depth 16
         }elseif($Interactive -or -not [Console]::IsInputRedirected){
             . (Join-Path $PSScriptRoot 'src/onboarding-ui.ps1')
-            Show-Hotpl8Onboarding $StateDirectory $chosenProvider -NewAccount:($NewAccount -or $Command -eq 'add') -AllowInstall:$InstallDependencies
+            $next=''
+            if($Command -eq 'setup' -and -not $NewAccount -and $chosenProvider -and -not [Console]::IsInputRedirected){
+                try{Show-Hotpl8AllowanceChoice $StateDirectory $chosenProvider ([ref]$next)}catch{$_.Exception.Message}
+            }
+            if($next -ne 'done'){Show-Hotpl8Onboarding $StateDirectory $chosenProvider -NewAccount:($NewAccount -or $Command -eq 'add') -AllowInstall:$InstallDependencies -AllowanceAsked:($next -eq 'connect')}
         }else{
             'Use hotpl8 setup -Interactive for guided enrollment, or setup -AsJson for an agent.'
             'No account paths or slot numbers are needed. See docs/onboarding.md.'
@@ -355,7 +359,8 @@ try {
         else {
             $doctorPolicy=Read-Hotpl8Json (Join-Path $StateDirectory 'policy.json')
             $parkAdvice=@();if($report.policyValid){try{$parkAdvice=@(Get-Hotpl8ParkCandidates (Read-Hotpl8Json (Join-Path $StateDirectory 'status.json')) $doctorPolicy)}catch{}}
-            Format-Hotpl8Doctor $report $parkAdvice | ForEach-Object {ConvertTo-Hotpl8SafeText $_}
+            $allowance=@();if($report.policyValid){try{$allowance=@(Get-Hotpl8Allowance $doctorPolicy)}catch{}}
+            Format-Hotpl8Doctor $report $parkAdvice $allowance | ForEach-Object {ConvertTo-Hotpl8SafeText $_}
         }
         # Preserve the JSON/exit contract; human output describes readiness separately.
         if (-not $report.policyValid) { exit 1 }

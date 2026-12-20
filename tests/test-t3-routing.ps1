@@ -213,6 +213,19 @@ try{
     Assert ($finish.account -eq 'b' -and $finish.toolExecutions -eq 1) 'original work completes under the original account'
     $next=Invoke-CodexRpc $proc ([Diagnostics.Stopwatch]::StartNew()) 15000 (++$rpcId) 'turn/start' @{threadId='thread-fixture';model='future-chat-model';input=@()}
     Assert ($next.account -eq 'a' -and $next.toolExecutions -eq 2) 'next idle admission switches accounts without replaying prior work'
+    # A fresh read that finds only the buffer's share left refuses the next send and says so,
+    # through the program, the bridge and the launcher.
+    foreach($id in @('a','b')){[IO.File]::WriteAllText((Join-Path $dir ($id+'/used-percent')),'96')}
+    $proc.StandardInput.WriteLine('{"id":200,"method":"turn/start","params":{"threadId":"thread-fixture","model":"held-model","input":[]}}');$proc.StandardInput.Flush()
+    $heldClock=[Diagnostics.Stopwatch]::StartNew();$refusal=$null
+    while(-not $refusal -and $heldClock.ElapsedMilliseconds -lt 20000){
+        $line=$proc.StandardOutput.ReadLineAsync();Assert ($line.Wait(20000)) 'a held send is answered'
+        $said=$line.Result|ConvertFrom-Json;if($said.id -eq 200){$refusal=$said}
+    }
+    Assert ($refusal.error.code -eq -32001 -and $refusal.error.message -match 'Held by the usage buffer: 4% weekly left, 5% buffer') 'a send the buffer holds says why'
+    Assert ($refusal.error.data.hotpl8.reason -ceq 'usage_buffer' -and $refusal.error.data.hotpl8.version -eq 1) 'a held send carries its reason for a client that reads it'
+    [IO.File]::Delete((Join-Path $dir 'a/used-percent'))
+    [IO.File]::Delete((Join-Path $dir 'events.jsonl'))
     [IO.File]::Delete((Join-Path $dir 'b/used-percent'))
     [IO.File]::WriteAllText((Join-Path $dir 'a/exhausted'),'1')
     Stop-Hotpl8Process $proc;$proc=$null

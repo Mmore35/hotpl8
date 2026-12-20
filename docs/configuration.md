@@ -21,7 +21,7 @@ Copy the tracked example only for a new installation. The [schema](../policy.sch
 | `codex.prefer`, `codex.reserve`, `codex.order` | Provider-specific values consumed by the shared decision core. |
 | `codex.defaultMeter` | Account quota bucket used for selection, independent of model; normally `codex`. |
 | `codex.modelMeters` | Deprecated, ignored compatibility data. No model registration is needed. |
-| `codex.margin5h`, `codex.margin7d`, `codex.margin7dWork` | Codex remaining-percentage eligibility floors. |
+| `codex.margin5h`, `codex.margin7d`, `codex.margin7dWork` | Codex remaining-percentage eligibility floors. `hotpl8 setup` offers to [use the last of an allowance](capacity.md#the-last-of-an-allowance). |
 
 Examples in [examples/](../examples/README.md) show provider combinations using fictional slots. Replace all account homes locally. Empty provider sections are disabled. Invalid/unknown quotas cannot authorize automatic use. Explicit version-2 `claudeModels` constrain selection using reported scoped windows; automatic actions remain experimental.
 

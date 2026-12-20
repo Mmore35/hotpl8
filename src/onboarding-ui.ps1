@@ -13,9 +13,42 @@ function Request-Hotpl8Warming([string]$Directory,[scriptblock]$Ask={param($ques
     Save-Hotpl8Policy $Directory $next $hash
     'Warming is on. To turn it off, set warm to false in policy.json.'
 }
+# Spending the last of an allowance is the owner's choice too: setup asks, and only 1 changes
+# the policy. The program says whether there is anything to ask and what the change is.
+function Request-Hotpl8Allowance([string]$Directory,[string]$Provider,[scriptblock]$Ask={param($question) Read-Host $question}) {
+    $path=Join-Path $Directory 'policy.json';$hash=(Get-FileHash $path -Algorithm SHA256).Hash
+    $policy=Read-Hotpl8Json $path
+    $row=@(Get-Hotpl8Allowance $policy|Where-Object {$_.provider -ceq $Provider})
+    if($row.Count -ne 1){return}
+    $row=$row[0]
+    if($row.state -notin @('offer','custom','impossible')){return}
+    Format-Hotpl8Allowance $row
+    if($row.state -ne 'offer'){return}
+    'Using the remaining allowance lets work accounts go to 0% once every one is at or below '+$row.proposed.enterPercent+'%. HotPl8 then reads usage every minute instead of every five.'
+    'A turn started near empty can reach the provider limit before it finishes. Reserve accounts keep their limits.'
+    '1  Use remaining allowance (recommended)'
+    '2  Keep current limits'
+    if((& $Ask 'Choose 1 or 2 [Enter keeps current limits]') -ne '1'){'Current limits kept.';return}
+    $next=ConvertTo-Hotpl8PolicyV2 $policy
+    $part=if($next.schemaVersion -eq 3){$next.providers.($row.provider)}else{$next.codex}
+    $part|Add-Member NoteProperty critical $row.proposed -Force
+    Save-Hotpl8Policy $Directory $next $hash
+    $row.name+' now uses its remaining allowance. To undo, set critical.enabled to false in its settings in policy.json; the file as it was is policy.previous.json.'
+}
+# Revisiting setup for a connected provider offers this before any sign-in: choosing needs
+# none. -Next is set only when it was asked: 'done', or 'connect' to go on to the sign-in.
+function Show-Hotpl8AllowanceChoice([string]$Directory,[string]$Provider,[ref]$Next,[scriptblock]$Ask={param($question) Read-Host $question}) {
+    $path=Join-Path $Directory 'policy.json'
+    if(-not (Test-Path -LiteralPath $path)){return}
+    if(-not @(Get-Hotpl8Allowance (Read-Hotpl8Json $path)|Where-Object {$_.provider -ceq $Provider -and $_.state -eq 'offer'}).Count){return}
+    Request-Hotpl8Allowance $Directory $Provider $Ask
+    if((& $Ask 'Connect or sign in to an account as well? [y/N]') -eq 'y'){$Next.Value='connect';return}
+    'To add an account later, run hotpl8 add -Provider '+$Provider+'.'
+    $Next.Value='done'
+}
 # Thin terminal client of the same durable operation used by local agents.
 # -Renew signs in again to one account and hands back where it ended through -Outcome.
-function Show-Hotpl8Onboarding([string]$Directory,[string]$Provider,[switch]$NewAccount,[switch]$AllowInstall,[switch]$Renew,[ref]$Outcome,[string]$RenewSlot) {
+function Show-Hotpl8Onboarding([string]$Directory,[string]$Provider,[switch]$NewAccount,[switch]$AllowInstall,[switch]$Renew,[ref]$Outcome,[string]$RenewSlot,[switch]$AllowanceAsked) {
     # Each renewal is its own operation, so one left unfinished is never resumed for another account.
     $r=Invoke-Hotpl8Onboarding $Directory begin $(if($Renew){[guid]::NewGuid().ToString('N')}else{''}) $Provider $(if($Renew){'claude-'+$RenewSlot}else{''}) -NewAccount:$NewAccount -AllowInstall:$AllowInstall -Renew:$Renew
     $last='';$opened='';$retries=0
@@ -88,6 +121,7 @@ function Show-Hotpl8Onboarding([string]$Directory,[string]$Provider,[switch]$New
                 'ready'{
                     if($Renew){return}
                     if(-not $NewAccount -and -not [Console]::IsInputRedirected){try{Request-Hotpl8Warming $Directory}catch{$_.Exception.Message}}
+                    if(-not $AllowanceAsked -and -not [Console]::IsInputRedirected){try{Request-Hotpl8Allowance $Directory $r.provider}catch{$_.Exception.Message}}
                     'Setup complete. Opening your account view.'
                     Exit-Hotpl8NativeDashboard ([IO.Path]::GetDirectoryName($PSScriptRoot)) 'watch' $Directory '' $false $false
                 }

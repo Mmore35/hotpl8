@@ -40,6 +40,16 @@ For each account, current gross allowance is capped by applicable windows after 
 
 Use `hotpl8 status -AsJson` for `providerOverview.PROVIDER.immediate` (the displayed metric), or `hotpl8 explain` for current totals, projection, confidence and selection reasons. `capacity` retains the calibrated model and its unknown-conversion evidence. The older normalized weekly-headroom fields remain additive compatibility data. Both models expose a 24-hour projection horizon.
 
+## The last of an allowance
+
+The margins keep a little of each window back. With `margin7dWork: 5`, a Codex account with 4% of its week left is not given to a new turn, and status says `Held · 4% weekly left · 5% buffer.`
+
+To use that allowance, run `hotpl8 setup -Provider codex`. With an account already connected it first offers **Use remaining allowance** or **Keep current limits**. `hotpl8 doctor` says where each Codex provider stands without changing anything. Nothing is turned on for you, and reserve accounts keep their margins either way.
+
+Choosing to use it writes `critical` below for that provider: entry at the larger of the 5-hour margin and the work accounts' weekly margin, exit 5 points higher and `drainToZero: true`. With the shipped margins (25 and 5) that is `enterPercent: 25`, `exitPercent: 30`: once every work account is at 25% or less, work accounts give up both buffers, the 5-hour one included, and any measured remainder is used. A turn started near empty can reach the provider limit before it finishes.
+
+To undo it, set `critical.enabled` to `false`. The policy as it was before is kept in `policy.previous.json` beside it. Critical settings you wrote yourself are shown by `doctor` and never rewritten; the block a new install ships with, switched off, is not one.
+
 ## Critical mode
 
 This is opt-in under `critical` for Claude, or `codex.critical` for Codex, in a version-2 policy:

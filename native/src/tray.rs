@@ -3,7 +3,7 @@
 
 use crate::automation::work_time;
 use crate::capacity::{fresh_timestamp, quiet};
-use crate::codex::codex_eligibility;
+use crate::codex::{codex_eligibility, next_codex_slot};
 use crate::cswap::sign_in_notice;
 use crate::insights::{format_explanation, format_forecast, health, name_text};
 use crate::overview::{format_overview, provider_overview, upper};
@@ -69,14 +69,7 @@ pub fn codex_account_state(slot: &V, part: &V, provider: &V, now: Dto) -> R<Stri
     }
     let eligibility = codex_eligibility(slot, part, "codex", now, provider.path(&["critical", "codex", "active"])?.t()?)?;
     if eligibility.eq_s("eligible")? {
-        let recommended = provider.path(&["recommendations", "codex"])?;
-        let next = if recommended.t()? {
-            recommended
-        } else if provider.g("defaultMeter")?.eq_s("codex")? {
-            provider.g("recommendedSlot")?
-        } else {
-            V::Null
-        };
+        let next = if choice_lapsed(part, provider, now)? { V::Null } else { next_codex_slot(provider, part, "codex", now)? };
         return Ok(if slot.g("id")?.eq(&next)? { "NEXT LAUNCH" } else { "AVAILABLE" }.to_string());
     }
     Ok(if eligibility.eq_s("below_margin")? {
@@ -87,6 +80,27 @@ pub fn codex_account_state(slot: &V, part: &V, provider: &V, now: Dto) -> R<Stri
         "LIMIT UNCONFIRMED"
     }
     .to_string())
+}
+
+/// A collected choice that no longer holds stays refused, as in status: no other account
+/// is marked in its place until the next collection.
+fn choice_lapsed(part: &V, provider: &V, now: Dto) -> R<bool> {
+    let mut chosen = provider.path(&["recommendations", "codex"])?;
+    if !chosen.t()? && provider.g("defaultMeter")?.eq_s("codex")? {
+        chosen = provider.g("recommendedSlot")?;
+    }
+    if !chosen.t()? {
+        return Ok(false);
+    }
+    let emergency = provider.path(&["critical", "codex", "active"])?.t()?;
+    for slot in provider.g("slots")?.arr() {
+        if slot.g("id")?.eq(&chosen)? {
+            return Ok(slot.g("status")?.ne_s("ok")?
+                || !fresh_timestamp(&slot.g("observedAt")?, now)?
+                || !codex_eligibility(&slot, part, "codex", now, emergency)?.eq_s("eligible")?);
+        }
+    }
+    Ok(true)
 }
 
 /// `[string]$used + '%'`, or `unknown` without a reading.
@@ -324,8 +338,13 @@ mod tests {
         let now = noon();
         let policy = policy("");
         let part = policy.g("codex").ok().unwrap();
-        let provider = parse(r#"{"defaultMeter":"codex","recommendedSlot":"a","recommendations":{"codex":"a"}}"#, "").ok().unwrap();
+        // Which account is next is judged from the accounts collected, not from the name the
+        // collection left: here it left none, as after a setting was changed.
+        let provider = parse(&format!(r#"{{"defaultMeter":"codex","recommendedSlot":null,"slots":[{},{}]}}"#, account("a", "ok", NOON, 10), account("b", "ok", NOON, 10)), "").ok().unwrap();
         let state = |text: &str, part: &V| codex_account_state(&parse(text, "").ok().unwrap(), part, &provider, now).ok().unwrap();
+        // A choice that was collected and no longer holds marks no other account.
+        let lapsed = parse(&format!(r#"{{"defaultMeter":"codex","recommendedSlot":"a","slots":[{},{}]}}"#, account("a", "ok", NOON, 100), account("b", "ok", NOON, 10)), "").ok().unwrap();
+        assert_eq!(codex_account_state(&parse(&account("b", "ok", NOON, 10), "").ok().unwrap(), &part, &lapsed, now).ok().unwrap(), "AVAILABLE");
         assert_eq!(codex_account_state(&V::Null, &part, &provider, now).ok().unwrap(), "NO OBSERVATION");
         assert_eq!(state(&account("a", "disabled", NOON, 10), &part), "DISABLED");
         let off = parse(r#"{"disabled":["a"]}"#, "").ok().unwrap();

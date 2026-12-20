@@ -243,6 +243,7 @@ pub fn answer(question: &str, root: &Path, asked: &V, machine: &Machine) -> R<V>
         "auto" => agent::auto_route(&place(asked, "directory")?, now()?, asked)?,
         "resets" => crate::resets::answer(&place(asked, "directory")?, asked, machine)?,
         "doctor" => doctor::facts(root, &place(asked, "directory")?, found(), now()?)?,
+        "codex.allowance" => doctor::allowance(&asked.g("policy")?)?.into(),
         "capabilities" => doctor::capabilities(root, &place(asked, "directory")?, found(), now()?)?,
         "event" => {
             files::event(&place(asked, "directory")?, &words(asked, "code")?, None);

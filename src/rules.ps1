@@ -60,6 +60,10 @@ function Get-Hotpl8Actions($Policy, [bool]$ObserveOnly) {
     $allowed=Invoke-Hotpl8Rule 'policy.actions' @{policy=$Policy;observeOnly=$ObserveOnly}
     return @{switching=[bool]$allowed.switching;warming=[bool]$allowed.warming;probing=[bool]$allowed.probing;continuing=[bool]$allowed.continuing}
 }
+# What each Codex provider keeps back of a work allowance, and the change that would use it.
+function Get-Hotpl8Allowance($Policy) {
+    Invoke-Hotpl8Rule 'codex.allowance' @{policy=$Policy}
+}
 function Get-Hotpl8Pause([string]$Directory, $Now) {
     Invoke-Hotpl8Rule 'pause' (@{directory=$Directory}+(Get-Hotpl8RuleClock $PSBoundParameters))
 }

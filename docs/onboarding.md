@@ -11,6 +11,8 @@ hotpl8 add -Provider claude
 hotpl8 add -Provider codex
 ```
 
+Running `hotpl8 setup -Provider codex` again with an account already connected first offers to use the [last of its allowance](capacity.md#the-last-of-an-allowance), while that is still to choose. No sign-in is needed for that; answer `y` to the next question to connect or sign in as well.
+
 If you have neither account, choose a provider and use its official account flow, or finish later. HotPl8 does not purchase a subscription. One account provides the full monitoring experience. A new installation starts with automatic account switching and [automatic continue](plans/automatic-continue.md) on and warming off. Interactive setup asks whether to turn warming on; only `y` does. Existing installations retain their settings.
 
 ## What you actually have to do

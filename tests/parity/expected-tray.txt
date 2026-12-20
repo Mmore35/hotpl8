@@ -1195,7 +1195,7 @@ window:
   Weekly headroom is weighted by plan size, not a token budget. Short/model limits determine readiness.
   Observed: 2026-09-12T11:59:18.0000000+00:00
   Native launches use the recommendation. Managed host sessions require their own confirmed routing evidence.
-  Codex Work [work]: NEXT LAUNCH
+  Codex Work [work]: AVAILABLE
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
   Codex Personal [personal]: LOW BALANCE
@@ -1214,7 +1214,7 @@ window:
   Weekly headroom is weighted by plan size, not a token budget. Short/model limits determine readiness.
   Observed: 2026-09-12T11:59:18.0000000+00:00
   Native launches use the recommendation. Managed host sessions require their own confirmed routing evidence.
-  Codex Work [work]: NEXT LAUNCH
+  Codex Work [work]: AVAILABLE
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
   Codex Personal [personal]: LOW BALANCE
@@ -1233,7 +1233,7 @@ window:
   Weekly headroom is weighted by plan size, not a token budget. Short/model limits determine readiness.
   Observed: 2026-09-12T11:59:18.0000000+00:00
   Native launches use the recommendation. Managed host sessions require their own confirmed routing evidence.
-  Codex Work [work]: NEXT LAUNCH
+  Codex Work [work]: AVAILABLE
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
   Codex Personal [personal]: LOW BALANCE
@@ -1906,10 +1906,10 @@ window:
     5h used: 38%; weekly used: 54%
   Claude Reserve: ok
     5h used: 8%; weekly used: 17%
-  Codex Work [work]: AVAILABLE
+  Codex Work [work]: NEXT LAUNCH
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
-  Codex Personal [personal]: NEXT LAUNCH
+  Codex Personal [personal]: AVAILABLE
     codex 10080m: 89% used; reset observed-active
 
 == order weekly-expiry
@@ -1956,10 +1956,10 @@ window:
     5h used: 38%; weekly used: 54%
   Claude Reserve: ok
     5h used: 8%; weekly used: 17%
-  Codex Work [work]: AVAILABLE
+  Codex Work [work]: NEXT LAUNCH
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
-  Codex Personal [personal]: NEXT LAUNCH
+  Codex Personal [personal]: AVAILABLE
     codex 10080m: 89% used; reset observed-active
 
 == order balanced
@@ -2006,10 +2006,10 @@ window:
     5h used: 38%; weekly used: 54%
   Claude Reserve: ok
     5h used: 8%; weekly used: 17%
-  Codex Work [work]: AVAILABLE
+  Codex Work [work]: NEXT LAUNCH
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
-  Codex Personal [personal]: NEXT LAUNCH
+  Codex Personal [personal]: AVAILABLE
     codex 10080m: 89% used; reset observed-active
 
 == weekly allowance nearly spent
@@ -2365,13 +2365,13 @@ window:
     5h used: 38%; weekly used: 54%
   Claude Reserve: ok
     5h used: 8%; weekly used: 17%
-  Codex Work [work]: NEXT LAUNCH
+  Codex Work [work]: AVAILABLE
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
-  Codex Work [work]: NEXT LAUNCH
+  Codex Work [work]: AVAILABLE
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
-  Codex Personal [personal]: AVAILABLE
+  Codex Personal [personal]: NEXT LAUNCH
     codex 10080m: 89% used; reset observed-active
 
 == Codex account blocked until its reset
@@ -2523,10 +2523,10 @@ window:
     5h used: 38%; weekly used: 54%
   Claude Reserve: ok
     5h used: 8%; weekly used: 17%
-  Codex Work [work]: NEXT LAUNCH
+  Codex Work [work]: AVAILABLE
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
-  Codex Personal [personal]: AVAILABLE
+  Codex Personal [personal]: NEXT LAUNCH
     codex 10080m: 89% used; reset observed-active
 
 == windows that reset before the reading

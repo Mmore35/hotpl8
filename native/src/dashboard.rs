@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 use std::rc::Rc;
 
 use crate::capacity::{detected_plan, fresh_timestamp, quiet};
+use crate::codex::codex_note;
 use crate::contract::resolve_window;
 use crate::cswap::sign_in_notice;
 use crate::insights::{health, name_text};
@@ -950,6 +951,11 @@ impl Pass<'_> {
         } else if failure.t()? {
             out.push(row(cat!("    ! read failed  ·  ", failure, " / ", codex.g("failureStage")?), Tone::Amber));
         }
+        // What holds the next launch, or that little is left: once, above the accounts.
+        if let Some(note) = codex_note(&codex, &part, "codex", now)? {
+            out.push(row(format!("  {}", note.headline), Tone::Amber));
+            out.push(row(format!("  {}", note.action), Tone::Muted));
+        }
         for config in &configured {
             let id = config.g("id")?;
             let item = filter(&codex.g("slots")?.each(), |slot| slot.g("id")?.eq(&id))?.first().cloned().unwrap_or(V::Null);
@@ -1370,6 +1376,20 @@ pub mod tests {
 
     fn drawn(view: &View) -> Frame {
         drawn_under(POLICY, view)
+    }
+
+    #[test]
+    fn a_held_codex_launch_is_said_once_above_its_accounts() {
+        // Both accounts have 4% of their week left, under the 5% a work account keeps.
+        let held = STATUS
+            .replace(r#""usedPercent":41,"anchorState":"observed-active","remainingPercent":59"#, r#""usedPercent":96,"anchorState":"observed-active","remainingPercent":4"#)
+            .replace(r#""usedPercent":89,"anchorState":"observed-active","remainingPercent":11"#, r#""usedPercent":96,"anchorState":"observed-active","remainingPercent":4"#);
+        for width in [48, 100] {
+            let text = rows(&frame(&parse(&held, "").ok().unwrap(), &parse(POLICY, "").ok().unwrap(), noon(), &view(width, 60), &mut Tweens::default()).ok().unwrap()).join("\n");
+            assert_eq!(text.matches("Held · 4% weekly left · 5% buffer.").count(), 1, "{width}: {text}");
+            assert!(text.contains("Use remaining allowance or keep the buffer."), "{width}: {text}");
+        }
+        assert!(!rows(&drawn(&view(100, 60))).join("\n").contains("Held"));
     }
 
     #[test]
