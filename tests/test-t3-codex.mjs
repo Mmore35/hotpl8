@@ -202,6 +202,68 @@ test('quota failure blocks inference with fixed error and no fallback to native 
   assert.match(h.client.at(-1).error.message, /routing_unavailable/);
   assert.equal(h.native.filter(m => m.method === 'turn/start').length, 0); h.bridge.close();
 });
+// As a broker rejects: the code, and what it read of why.
+const heldByBuffer = () => Object.assign(new Error(), { code: 'routing_unavailable', hold: { version: 1, reason: 'usage_buffer',
+  reserve: false, emergency: false, windows: [{ window: 'weekly', leftPercent: 4, bufferPercent: 5 }] } });
+const HELD = 'HotPl8: routing_unavailable. Held by the usage buffer: 4% weekly left, 5% buffer. Run `hotpl8 doctor` to use the remaining allowance or keep the buffer.';
+
+test('a turn the usage buffer holds says why, keeps its thread and binding, and is never sent', async () => {
+  const h = harness(); await opened(h);
+  const normal = h.bridge.broker; h.bridge.broker = async () => { throw heldByBuffer(); };
+  try {
+    await h.bridge.client({ id: 80, method: 'turn/start', params: { threadId: 't' } });
+    assert.equal(h.client.at(-1).id, 80);
+    assert.equal(h.client.at(-1).error.code, -32001);
+    assert.equal(h.client.at(-1).error.message, HELD);
+    assert.deepEqual(h.client.at(-1).error.data, { hotpl8: heldByBuffer().hold });
+    assert.equal(h.native.filter(m => m.method === 'turn/start').length, 0);
+    assert.equal(h.bridge.route.slot, 'a');
+    assert.equal(h.bridge.reservations.size, 0);
+    // Opening a thread chooses no account, so the buffer does not hold it.
+    await h.bridge.client({ id: 81, method: 'thread/start', params: {} });
+    assert.equal(h.native.at(-1).method, 'thread/start');
+    // The same thread is admitted by the next send once there is room; nothing was queued.
+    h.bridge.broker = normal;
+    await h.bridge.client({ id: 82, method: 'turn/start', params: { threadId: 't' } });
+    assert.equal(h.native.filter(m => m.method === 'turn/start').length, 1);
+    assert.equal(h.native.at(-1).id, 82);
+  } finally { h.bridge.close(); }
+});
+
+test('a start the usage buffer holds says why', async () => {
+  const h = harness(); h.bridge.broker = async () => { throw heldByBuffer(); };
+  try {
+    await h.bridge.client({ id: 83, method: 'initialize', params: { clientInfo: { name: 'fixture' } } });
+    assert.equal(h.client.at(-1).error.message, HELD);
+    assert.equal(h.bridge.initialized, false);
+    assert.equal(h.native.filter(m => m.method === 'account/login/start').length, 0);
+  } finally { h.bridge.close(); }
+});
+
+test('seven chats sending at once are each told once, then each sent once when there is room', async () => {
+  const h = harness(); await opened(h);
+  const normal = h.bridge.broker; h.bridge.broker = async () => { throw heldByBuffer(); };
+  const chats = Array.from({ length: 7 }, (_, i) => `chat-${i}`);
+  const send = from => Promise.all(chats.map((threadId, i) => h.bridge.client({ id: from + i, method: 'turn/start', params: { threadId } })));
+  const forwarded = () => h.native.filter(m => m.method === 'turn/start').map(m => m.id);
+  try {
+    for (const [i, id] of chats.entries()) {
+      await h.bridge.client({ id: 90 + i, method: 'thread/resume', params: { threadId: id, model: 'fixture-model' } });
+      h.bridge.native({ id: 90 + i, result: { thread: { id } } });
+    }
+    const before = h.client.length;
+    await send(100);
+    const told = h.client.slice(before);
+    assert.deepEqual(told.map(m => m.id), [100, 101, 102, 103, 104, 105, 106]);
+    assert.ok(told.every(m => m.error.message === HELD));
+    assert.deepEqual(forwarded(), []);
+    h.bridge.broker = normal;
+    await send(110);
+    assert.deepEqual(forwarded(), [110, 111, 112, 113, 114, 115, 116]);
+    assert.equal(h.bridge.route.slot, 'a');
+  } finally { h.bridge.close(); }
+});
+
 test('native rejected turn admission releases its reservation', async () => {
   const h = harness(); await opened(h);
   await h.bridge.client({ id: 3, method: 'turn/start', params: { threadId: 't' } });

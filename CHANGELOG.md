@@ -2,6 +2,7 @@
 
 ## Unreleased — shared provider core
 
+- Say why Codex work is held near a limit, and offer to use what is left. A Codex account at 4% of its week under `margin7dWork: 5` refused every new turn with `routing_unavailable`, while status could still name it as the next launch. Status, the dashboard and the tray now choose by the same margins as a launch, from the last collection (a launch still reads the account fresh); when the account that collection chose no longer holds, none of them names another in its place, and status says a refresh is required. They say `Held · 4% weekly left · 5% buffer.`; T3's bridge says the same beside the code. `hotpl8 setup -Provider codex` offers **Use remaining allowance** or **Keep current limits**, and `hotpl8 doctor` shows where each provider stands. No existing setting changes until you choose. [The last of an allowance](docs/capacity.md#the-last-of-an-allowance).
 - See saved resets beside each account with `hotpl8 resets`. Track Claude and Fable balances manually. Codex balance detection and redemption are experimental. Spending a reset requires an explicit account, reference and confirmation. No switch or scheduled collection spends a reset.
 
 - `hotpl8 renew` checks Claude Code's sign-in end date for the active account when the account and organization match. If Claude Swap's saved copy appears to need a login early, check `/usage` in Claude Code first.

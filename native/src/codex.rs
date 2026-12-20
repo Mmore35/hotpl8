@@ -1,9 +1,11 @@
 //! The rules of src/providers/codex.ps1 that the status path reads, and the Codex lines
 //! of `hotpl8 status`.
 
-use crate::capacity::capacity_accounts;
+use crate::capacity::{capacity_accounts, fresh_timestamp};
+use crate::contract::provider_margin;
 use crate::critical::critical_decision;
-use crate::decision::provider_decision;
+use crate::decision::{blocks, provider_decision};
+use crate::overview::future_reset;
 use crate::observation::{add_observation_capacity, codex_observation};
 use crate::ps::*;
 use crate::time::{local_offset_minutes, Dto};
@@ -27,6 +29,11 @@ pub fn codex_eligibility(slot: &V, policy: &V, meter: &str, now: Dto, emergency:
 
 /// Select-CodexSlot
 pub fn select_codex_slot(slots: &[V], policy: &V, meter: &str, previous_id: &str, hold: &V, now: Dto, critical_state: &V) -> R<V> {
+    codex_decision(slots, policy, meter, previous_id, hold, now, critical_state)?.g("targetSlot")
+}
+
+/// The whole decision behind that choice, with each account's reason and windows.
+fn codex_decision(slots: &[V], policy: &V, meter: &str, previous_id: &str, hold: &V, now: Dto, critical_state: &V) -> R<V> {
     let mut observations = Vec::new();
     for slot in slots {
         observations.push(codex_observation(slot, meter)?);
@@ -42,7 +49,252 @@ pub fn select_codex_slot(slots: &[V], policy: &V, meter: &str, previous_id: &str
         "hold" => hold.t()?,
         "criticalState" => critical_state,
     };
-    provider_decision(&observations.into(), policy, &context, now)?.g("targetSlot")
+    provider_decision(&observations.into(), policy, &context, now)
+}
+
+/// Each enabled Codex account of the policy once, as a decision may look at it.
+fn codex_members(codex: &V, part: &V) -> R<Vec<V>> {
+    let configured = held(pluck(&filter(&part.g("slots")?.arr(), |slot| slot.t())?, "id")?)?;
+    let disabled = part.g("disabled")?;
+    let ids = unique(&filter(&configured, |id| Ok(!id.is_in(&disabled)?))?)?;
+    let observations = held(codex.g("slots")?.arr())?;
+    let mut identities = Keys::new();
+    let mut members = Vec::new();
+    for id in &ids {
+        let matches = filter(&observations, |observation| observation.g("id")?.eq(id))?;
+        if matches.len() != 1 {
+            continue;
+        }
+        let slot = matches[0].clone();
+        if slot.g("streamKey")?.t()? && slot.g("status")?.in_s(&["ok", "duplicate_subscription"])? {
+            let identity = slot.g("streamKey")?.s()?;
+            if identities.contains(&identity)? {
+                continue;
+            }
+            identities.insert(&identity)?;
+        }
+        members.push(slot);
+    }
+    Ok(members)
+}
+
+/// The account the next launch would take, judged now from what was collected. Status, the
+/// overview and the account list all ask this, so they name the same one. It reads and
+/// writes nothing.
+pub fn next_codex_slot(codex: &V, part: &V, meter: &str, now: Dto) -> R<V> {
+    let members = codex_members(codex, part)?;
+    if members.is_empty() {
+        return Ok(V::Null);
+    }
+    let decision = next_codex_decision(codex, &members, part, meter, now)?;
+    if choice_lapsed(codex, &members, part, meter, decision.path(&["critical", "active"])?.t()?, now)? {
+        return Ok(V::Null);
+    }
+    decision.g("targetSlot")
+}
+
+/// Whether the account the last collection chose no longer holds: a decision no longer
+/// looks at it (gone, disabled, listed twice), or it is unread, old or not admitted. No
+/// other account is then named in its place until a collection chooses again. Only text
+/// counts as a recorded choice: anything else in a state file is not HotPl8's, names none
+/// and must not stop the answer.
+fn choice_lapsed(codex: &V, members: &[V], part: &V, meter: &str, emergency: bool, now: Dto) -> R<bool> {
+    let mut chosen = codex.g("recommendations")?.gd(meter)?;
+    if !chosen.t()? && codex.g("defaultMeter")?.as_str().is_some_and(|named| named.eq_ignore_ascii_case(meter)) {
+        chosen = codex.g("recommendedSlot")?;
+    }
+    let Some(chosen) = chosen.as_str().filter(|id| !id.is_empty()) else { return Ok(false) };
+    for slot in members {
+        if slot.g("id")?.as_str().is_some_and(|id| id.eq_ignore_ascii_case(chosen)) {
+            return Ok(slot.g("status")?.ne_s("ok")?
+                || !fresh_timestamp(&slot.g("observedAt")?, now)?
+                || !codex_eligibility(slot, part, meter, now, emergency)?.eq_s("eligible")?);
+        }
+    }
+    Ok(true)
+}
+
+fn next_codex_decision(codex: &V, members: &[V], part: &V, meter: &str, now: Dto) -> R<V> {
+    let mut hold = codex.g("hold")?;
+    if hold.t()? && !future_reset(&hold.g("until")?, now, false)? {
+        hold = V::Null;
+    }
+    let mut prior = codex.g("recommendations")?.gd(meter)?.s()?;
+    if prior.is_empty() {
+        prior = codex.g("recommendedSlot")?.s()?;
+    }
+    let states = codex.g("critical")?;
+    let state = if states.is_null() { V::Null } else { states.gd(meter)? };
+    codex_decision(members, part, meter, &prior, &hold, now, &state)
+}
+
+/// What a person should know about the next launch: what holds it, or that little is left.
+pub struct Note {
+    pub headline: String,
+    pub action: &'static str,
+}
+
+/// An account's windows that were read just now and can be quoted.
+fn quotable(row: &V) -> R<Vec<V>> {
+    filter(&row.g("windows")?.arr(), |w| Ok(w.g("state")?.eq_s("observed")? && !w.g("reason")?.t()? && w.g("remainingPercent")?.is_number()))
+}
+
+fn window_name(window: &V) -> R<String> {
+    Ok(if window.g("role")?.eq_s("weekly")? {
+        "weekly".to_string()
+    } else if window.g("role")?.eq_s("short")? {
+        "5-hour".to_string()
+    } else {
+        cat!(window.g("name")?, "-minute")
+    })
+}
+
+fn least_left(windows: &[V]) -> R<Option<V>> {
+    let mut least: Option<V> = None;
+    for window in windows {
+        if match &least {
+            Some(other) => window.g("remainingPercent")?.lt(&other.g("remainingPercent")?)?,
+            None => true,
+        } {
+            least = Some(window.clone());
+        }
+    }
+    Ok(least)
+}
+
+/// Whether the buffer is all that holds these accounts: each is below it or has nothing
+/// left, and at least one is below it with allowance left. The one nearest to use speaks for
+/// them all, with the windows that hold it. A note and a refused turn both ask this.
+pub fn buffer_hold(part: &V, rows: &[V], emergency: bool) -> R<Option<(V, Vec<V>)>> {
+    let mut best: Option<(V, Vec<V>, V)> = None;
+    for row in rows {
+        let reason = row.g("reason")?;
+        let windows = quotable(row)?;
+        if reason.in_s(&["below_margin", "blocked"])? && !filter(&windows, |w| w.g("remainingPercent")?.le_i(0))?.is_empty() {
+            continue;
+        }
+        if !reason.eq_s("below_margin")? {
+            return Ok(None);
+        }
+        let mut binding = Vec::new();
+        for window in &windows {
+            if blocks(part, row, window, emergency, false)? {
+                binding.push(window.clone());
+            }
+        }
+        let Some(least) = least_left(&binding)? else { continue };
+        let left = least.g("remainingPercent")?;
+        if match &best {
+            Some((_, _, other)) => left.gt(other)?,
+            None => true,
+        } {
+            best = Some((row.clone(), binding, left));
+        }
+    }
+    Ok(best.map(|(row, binding, _)| (row, binding)))
+}
+
+/// One note per provider and meter, however many chats are refused. It is judged by the
+/// decision the launch makes, and quotes a percentage or a reset only from a fresh reading.
+pub fn codex_note(codex: &V, part: &V, meter: &str, now: Dto) -> R<Option<Note>> {
+    let members = codex_members(codex, part)?;
+    if members.is_empty() {
+        return Ok(None);
+    }
+    let decision = next_codex_decision(codex, &members, part, meter, now)?;
+    let emergency = decision.path(&["critical", "active"])?.t()?;
+    let rows = decision.g("accounts")?.arr();
+    let note = |headline: String, action: &'static str| Ok(Some(Note { headline, action }));
+
+    let target = decision.g("targetSlot")?;
+    if target.t()? {
+        // Status asks for a refresh then, so no other account is described here.
+        if choice_lapsed(codex, &members, part, meter, emergency, now)? {
+            return Ok(None);
+        }
+        let Some(row) = filter(&rows, |row| row.g("id")?.ceq(&target))?.first().cloned() else { return Ok(None) };
+        let windows = quotable(&row)?;
+        let Some(least) = least_left(&windows)? else { return Ok(None) };
+        let mut low = least.g("remainingPercent")?.lt_i(10)?;
+        for window in &windows {
+            low |= window.g("remainingPercent")?.lt(&provider_margin(part, &row, window, false)?)?;
+        }
+        if !low {
+            return Ok(None);
+        }
+        return note(cat!("Ready · ", least.g("remainingPercent")?, "% ", window_name(&least)?, " left."), "A long turn may hit the limit.");
+    }
+
+    let (mut used, mut ready, mut sign_in, mut unread) = (Vec::new(), 0, 0, 0);
+    for row in &rows {
+        let reason = row.g("reason")?;
+        let windows = quotable(row)?;
+        let spent = filter(&windows, |w| w.g("remainingPercent")?.le_i(0))?;
+        if reason.in_s(&["below_margin", "blocked"])? && !spent.is_empty() {
+            used.push(spent);
+        } else if reason.eq_s("eligible")? {
+            ready += 1;
+        } else if reason.in_s(&["authentication_required", "relogin_required", "no_credentials"])? {
+            sign_in += 1;
+        } else if reason.in_s(&["stale", "unknown", "window_stale", "window_unknown", "meter_unknown", "constraint_unknown", "timeout", "home_busy", "reset_unconfirmed"])? {
+            unread += 1;
+        }
+    }
+
+    if !used.is_empty() && used.len() == rows.len() {
+        let mut names: Vec<String> = Vec::new();
+        for window in used.iter().flatten() {
+            let name = window_name(window)?;
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names.sort_by_key(|name| name != "weekly");
+        let mut what = names.join(" and ");
+        if let Some(first) = what.get(..1) {
+            what = cat!(first.to_ascii_uppercase(), &what[1..]);
+        }
+        // A time is promised only when one window of one account is all there is to wait for.
+        let reset = match (&used[..], used.first().map(Vec::as_slice)) {
+            ([_], Some([window])) => window.g("resetAt")?,
+            _ => V::Null,
+        };
+        let headline = if reset.t()? {
+            let at = Dto::of(&reset)?;
+            let local = Dto { ticks: at.ticks, offset_minutes: local_offset_minutes(at)? }.month_day_time();
+            format!("{what} allowance used until about {local}.")
+        } else {
+            format!("{what} allowance used.")
+        };
+        return note(headline, "Refresh after the estimated reset.");
+    }
+
+    if let Some((row, binding)) = buffer_hold(part, &rows, emergency)? {
+        let mut parts = Vec::new();
+        for window in &binding {
+            let buffer = provider_margin(part, &row, window, emergency)?;
+            parts.push(cat!(window.g("remainingPercent")?, "% ", window_name(window)?, " left · ", buffer, "% buffer"));
+        }
+        let action = if row.g("reserve")?.t()? {
+            "A reserve account keeps its buffer."
+        } else if emergency {
+            "Wait for the reset."
+        } else {
+            "Use remaining allowance or keep the buffer."
+        };
+        return note(format!("Held · {}.", parts.join("; ")), action);
+    }
+
+    if ready > 0 {
+        return note("Held · account selection is on hold.".to_string(), "Run hotpl8 explain.");
+    }
+    if sign_in == rows.len() {
+        return note("Held · sign-in needed.".to_string(), "Sign in, then refresh.");
+    }
+    if unread == rows.len() {
+        return note("Held · no current reading.".to_string(), "Run hotpl8 refresh.");
+    }
+    note("Held · accounts are stopped for different reasons.".to_string(), "Run hotpl8 explain.")
 }
 
 /// `$reasons`: a table keyed by slot name. Its comparison ignores case by the rules of
@@ -102,12 +354,25 @@ pub fn format_codex_status(codex: &V, policy: &V, now: Dto) -> R<Vec<String>> {
         }
         reasons.put(slot.g("id")?.s()?, reason)?;
     }
-    // A cached selection is a historical decision. Recheck admission at display
-    // time without polling or rewriting the snapshot, including per-slot age.
+    // A cached selection is a historical decision. Choose again at display time,
+    // without polling or rewriting the snapshot, and say when the two differ.
+    let cached = if recommended.t()? { chosen.clone() } else { String::new() };
+    if policy.t()? {
+        let next = next_codex_slot(codex, policy, &meter, now)?;
+        chosen = if next.t()? { next.s()? } else { "unavailable".to_string() };
+    }
     if reasons.find(&chosen)?.is_none() || !reasons.get(&chosen)?.in_s(&["ok", "eligible"])? {
         chosen = "unavailable".to_string();
     }
+    if !cached.is_empty() && !text_eq(&cached, &chosen)? {
+        chosen = cat!(chosen, " (last collection chose ", cached, "; refresh required)");
+    }
     let mut lines = vec![cat!("Codex: next launch = ", chosen, " | ", codex.g("status")?, " | observed ", codex.g("observedAt")?)];
+    if policy.t()? {
+        if let Some(note) = codex_note(codex, policy, &meter, now)? {
+            lines.push(format!("  {} {}", note.headline, note.action));
+        }
+    }
     for slot in codex.g("slots")?.arr() {
         let reason = reasons.get(&slot.g("id")?.s()?)?;
         lines.push(cat!("  ", slot.g("label")?, " [", slot.g("id")?, "] ", reason, " | quota observed ", slot.g("observedAt")?));
@@ -147,7 +412,7 @@ mod tests {
     }
 
     /// A choice made at collection is looked at again when it is shown, and what was
-    /// collected is left as it was. The PowerShell collector's lines were held to these.
+    /// collected is left as it was.
     #[test]
     fn a_choice_that_no_longer_holds_is_shown_as_none() {
         crate::display::packaged_data(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
@@ -166,16 +431,70 @@ mod tests {
         let other = "  b [b] eligible | quota observed 2026-09-13T12:00:00.0000000+00:00";
         assert_eq!(
             shown(&slot("a", "2026-09-13T11:00:00.0000000+00:00", 10)),
-            ["Codex: next launch = unavailable |  | observed 2026-09-13T12:00:00.0000000+00:00", "  a [a] stale | quota observed 2026-09-13T11:00:00.0000000+00:00", &window(90), other, &window(90)]
+            ["Codex: next launch = unavailable (last collection chose a; refresh required) |  | observed 2026-09-13T12:00:00.0000000+00:00", "  a [a] stale | quota observed 2026-09-13T11:00:00.0000000+00:00", &window(90), other, &window(90)]
         );
         assert_eq!(
             shown(&slot("a", noon, 100)),
-            ["Codex: next launch = unavailable |  | observed 2026-09-13T12:00:00.0000000+00:00", "  a [a] below_margin | quota observed 2026-09-13T12:00:00.0000000+00:00", &window(0), other, &window(90)]
+            ["Codex: next launch = unavailable (last collection chose a; refresh required) |  | observed 2026-09-13T12:00:00.0000000+00:00", "  a [a] below_margin | quota observed 2026-09-13T12:00:00.0000000+00:00", &window(0), other, &window(90)]
         );
         assert_eq!(
             shown(&slot("a", noon, 10)),
             ["Codex: next launch = a |  | observed 2026-09-13T12:00:00.0000000+00:00", "  a [a] eligible | quota observed 2026-09-13T12:00:00.0000000+00:00", &window(90), other, &window(90)]
         );
+        crate::time::set_zone(None);
+    }
+
+    /// A choice the collection could not make is made again when it is shown, so status
+    /// names the account the overview and the next launch do, without a new collection.
+    #[test]
+    fn a_setting_changed_after_a_collection_is_shown_at_once() {
+        crate::display::packaged_data(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+        let noon = "2026-09-13T12:00:00.0000000+00:00";
+        let now = Dto::parse(noon).ok().unwrap();
+        let text = format!(r#"{{"observedAt":"{noon}","slots":[{}],"recommendedSlot":null,"defaultMeter":"codex"}}"#, slot("a", noon, 96));
+        let status = parse(&text, "").ok().unwrap();
+        let policy = |emergency: &str, more: &str| {
+            parse(&format!(r#"{{"prefer":["a"],"defaultMeter":"codex","margin7dWork":5,"order":"soonest-reset","reserve":[],"margin5h":25,"margin7d":20,"slots":[{{"id":"a","home":"home A"}}]{emergency}{more}}}"#), "").ok().unwrap()
+        };
+        let first = |policy: &V, status: &V| format_codex_status(status, policy, now).ok().unwrap()[0].clone();
+        let critical_on = r#","critical":{"enabled":true,"enterPercent":25,"exitPercent":30,"drainToZero":true}"#;
+        let said = |policy: &V, status: &V| format_codex_status(status, policy, now).ok().unwrap()[1].clone();
+        assert_eq!(said(&policy("", ""), &status), "  Held · 4% weekly left · 5% buffer. Use remaining allowance or keep the buffer.");
+        assert_eq!(said(&policy(critical_on, ""), &status), "  Ready · 4% weekly left. A long turn may hit the limit.");
+        let observed = "|  | observed 2026-09-13T12:00:00.0000000+00:00";
+        assert_eq!(first(&policy("", ""), &status), format!("Codex: next launch = unavailable {observed}"));
+        assert_eq!(first(&policy(critical_on, ""), &status), format!("Codex: next launch = a {observed}"));
+        assert_eq!(first(&policy(critical_on, r#","disabled":["a"]"#), &status), format!("Codex: next launch = unavailable {observed}"));
+        // The other way: the setting is taken away after a collection chose with it.
+        let chose = parse(&text.replace("\"recommendedSlot\":null", "\"recommendedSlot\":\"a\""), "").ok().unwrap();
+        assert_eq!(first(&policy("", ""), &chose), format!("Codex: next launch = unavailable (last collection chose a; refresh required) {observed}"));
+    }
+
+    #[test]
+    fn a_held_launch_says_what_holds_it() {
+        crate::display::packaged_data(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+        crate::time::set_zone(Some(-300));
+        let noon = "2026-09-13T12:00:00.0000000+00:00";
+        let now = Dto::parse(noon).ok().unwrap();
+        let policy = parse(r#"{"prefer":["a","b"],"defaultMeter":"codex","margin7dWork":5,"order":"soonest-reset","reserve":["b"],"margin5h":25,"margin7d":20,"slots":[{"id":"a","home":"home A"},{"id":"b","home":"home B"}]}"#, "").ok().unwrap();
+        let said = |slots: &[String]| {
+            let status = parse(&format!(r#"{{"observedAt":"{noon}","slots":[{}],"defaultMeter":"codex"}}"#, slots.join(",")), "").ok().unwrap();
+            let note = codex_note(&status, &policy, "codex", now).ok().unwrap();
+            note.map(|note| format!("{} {}", note.headline, note.action))
+        };
+        let a = |used: i32| slot("a", noon, used);
+        assert_eq!(said(&[a(50)]), None);
+        assert_eq!(said(&[a(92)]).as_deref(), Some("Ready · 8% weekly left. A long turn may hit the limit."));
+        assert_eq!(said(&[a(100)]).as_deref(), Some("Weekly allowance used until about 09-13 08:00 -05:00. Refresh after the estimated reset."));
+        // Two accounts may come back at different times, so none is promised.
+        assert_eq!(said(&[a(100), slot("b", noon, 100)]).as_deref(), Some("Weekly allowance used. Refresh after the estimated reset."));
+        assert_eq!(said(&[slot("b", noon, 85)]).as_deref(), Some("Held · 15% weekly left · 20% buffer. A reserve account keeps its buffer."));
+        // The account with the most left speaks for both.
+        assert_eq!(said(&[a(97), slot("b", noon, 100)]).as_deref(), Some("Held · 3% weekly left · 5% buffer. Use remaining allowance or keep the buffer."));
+        // No percentage is quoted from an old reading.
+        assert_eq!(said(&[slot("a", "2026-09-13T11:00:00.0000000+00:00", 96)]).as_deref(), Some("Held · no current reading. Run hotpl8 refresh."));
+        assert_eq!(said(&[a(96).replace(r#""status":"ok""#, r#""status":"authentication_required""#)]).as_deref(), Some("Held · sign-in needed. Sign in, then refresh."));
+        assert_eq!(said(&[]), None);
         crate::time::set_zone(None);
     }
 

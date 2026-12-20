@@ -219,7 +219,16 @@ has no Codex account, because none was added or every one was parked: T3 is told
 started on any other sign-in, and nothing is recorded in `events.jsonl` or on the
 bridge's error output, since T3 asks at every start and nothing has failed. A
 disabled account is still an account. `routing_stale` means refresh the collector;
-`routing_unavailable` means no validated eligible account was found;
+`routing_unavailable` means no validated eligible account was found. When the
+usage margin alone holds every account, and each could be read, the message also
+says so: `Held by the usage buffer: 4% weekly left, 5% buffer.`, with what can be
+done, and `error.data.hotpl8` carries the same as `version`, `reason`
+(`usage_buffer`), `reserve`, `emergency` and `windows` (`window`, `leftPercent`,
+`bufferPercent`). It holds percentages only. Any other cause, and an older
+HotPl8, leaves the code alone. The turn is not queued or sent again. A client
+that shows its own text for a failed turn, as T3 Code currently may, hides this
+message; `hotpl8 status` shows the same hold.
+
 `routing_binding_changed` requires rechecking enrollment;
 `routing_refresh_failed` requires native authentication inspection;
 `routing_monitor_only`, `routing_switching_disabled`, `routing_automation_paused`

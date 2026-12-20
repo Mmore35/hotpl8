@@ -3,7 +3,7 @@
 
 use crate::capacity::{fresh_timestamp, provider_capacity, quiet};
 use crate::claude::{claude_selection, margin_7d_for, model_block, test_ok, Accounts};
-use crate::codex::{codex_eligibility, select_codex_slot};
+use crate::codex::{codex_eligibility, next_codex_slot};
 use crate::contract::resolve_window;
 use crate::insights::health;
 use crate::observation::claude_observation;
@@ -53,7 +53,6 @@ fn native_overview(snapshot: &V, policy: &V, now: Dto, family: &str, in_use: boo
     let mut ready_when_read = false;
     let mut identities = Keys::new();
     let mut claude_accounts = Accounts::default();
-    let mut codex_accounts: Vec<V> = Vec::new();
     let mut duplicates = 0i32;
     for id in &ids {
         let matches = filter(&observations, |observation| observation.g(if claude { "slot" } else { "id" })?.eq(id))?;
@@ -159,7 +158,6 @@ fn native_overview(snapshot: &V, policy: &V, now: Dto, family: &str, in_use: boo
             if s.t()? {
                 reason = codex_eligibility(&s, &part, meter, now, false)?;
                 eligible = reason.eq_s("eligible")?;
-                codex_accounts.push(s.clone());
             }
         }
         let member = obj! {
@@ -262,12 +260,8 @@ fn native_overview(snapshot: &V, policy: &V, now: Dto, family: &str, in_use: boo
         }
     } else {
         let codex = snapshot.path(&["providers", "codex"])?;
-        let mut hold = codex.g("hold")?;
-        if hold.t()? && !future_reset(&hold.g("until")?, now, false)? {
-            hold = V::Null;
-        }
         if total > 0 {
-            selected = select_codex_slot(&codex_accounts, &part, meter, &codex.g("recommendedSlot")?.s()?, &hold, now, &codex.path(&["critical", "codex"])?)?;
+            selected = next_codex_slot(&codex, &part, meter, now)?;
         }
         if ready && !selected.t()? {
             availability = "Account available - selection held".to_string();

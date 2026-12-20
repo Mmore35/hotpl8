@@ -1195,7 +1195,7 @@ window:
   Weekly headroom is weighted by plan size, not a token budget. Short/model limits determine readiness.
   Observed: 2026-09-12T11:59:18.0000000+00:00
   Native launches use the recommendation. Managed host sessions require their own confirmed routing evidence.
-  Codex Work [work]: NEXT LAUNCH
+  Codex Work [work]: AVAILABLE
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
   Codex Personal [personal]: LOW BALANCE
@@ -1214,7 +1214,7 @@ window:
   Weekly headroom is weighted by plan size, not a token budget. Short/model limits determine readiness.
   Observed: 2026-09-12T11:59:18.0000000+00:00
   Native launches use the recommendation. Managed host sessions require their own confirmed routing evidence.
-  Codex Work [work]: NEXT LAUNCH
+  Codex Work [work]: AVAILABLE
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
   Codex Personal [personal]: LOW BALANCE
@@ -1233,7 +1233,7 @@ window:
   Weekly headroom is weighted by plan size, not a token budget. Short/model limits determine readiness.
   Observed: 2026-09-12T11:59:18.0000000+00:00
   Native launches use the recommendation. Managed host sessions require their own confirmed routing evidence.
-  Codex Work [work]: NEXT LAUNCH
+  Codex Work [work]: AVAILABLE
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
   Codex Personal [personal]: LOW BALANCE
@@ -1906,10 +1906,10 @@ window:
     5h used: 38%; weekly used: 54%
   Claude Reserve: ok
     5h used: 8%; weekly used: 17%
-  Codex Work [work]: AVAILABLE
+  Codex Work [work]: NEXT LAUNCH
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
-  Codex Personal [personal]: NEXT LAUNCH
+  Codex Personal [personal]: AVAILABLE
     codex 10080m: 89% used; reset observed-active
 
 == order weekly-expiry
@@ -1956,10 +1956,10 @@ window:
     5h used: 38%; weekly used: 54%
   Claude Reserve: ok
     5h used: 8%; weekly used: 17%
-  Codex Work [work]: AVAILABLE
+  Codex Work [work]: NEXT LAUNCH
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
-  Codex Personal [personal]: NEXT LAUNCH
+  Codex Personal [personal]: AVAILABLE
     codex 10080m: 89% used; reset observed-active
 
 == order balanced
@@ -2006,10 +2006,10 @@ window:
     5h used: 38%; weekly used: 54%
   Claude Reserve: ok
     5h used: 8%; weekly used: 17%
-  Codex Work [work]: AVAILABLE
+  Codex Work [work]: NEXT LAUNCH
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
-  Codex Personal [personal]: NEXT LAUNCH
+  Codex Personal [personal]: AVAILABLE
     codex 10080m: 89% used; reset observed-active
 
 == weekly allowance nearly spent
@@ -2352,7 +2352,7 @@ window:
     Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
     Next reset: +8% available at 2026-09-12T16:00:00.0000000+00:00; assumes no further consumption.
     Includes reserve allowance.
-  CODEX: 11% available now (estimate); Ready for next launch; native launches; managed sessions need adoption evidence
+  CODEX: 11% available now (estimate); Account available - selection held; native launches; managed sessions need adoption evidence
     Capacity: 11% available now (estimate); normal policy
     Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
     Next reset: +89% available at 2026-09-13T06:00:00.0000000+00:00; assumes no further consumption.
@@ -2365,10 +2365,10 @@ window:
     5h used: 38%; weekly used: 54%
   Claude Reserve: ok
     5h used: 8%; weekly used: 17%
-  Codex Work [work]: NEXT LAUNCH
+  Codex Work [work]: AVAILABLE
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
-  Codex Work [work]: NEXT LAUNCH
+  Codex Work [work]: AVAILABLE
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
   Codex Personal [personal]: AVAILABLE
@@ -2460,7 +2460,7 @@ window:
     Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
     Next reset: +6.3% available at 2026-09-12T13:23:00.0000000+00:00; assumes no further consumption.
     Includes reserve allowance.
-  CODEX: 46.4% available now (estimate) / 51% weekly left; Ready for next launch; native launches; managed sessions need adoption evidence
+  CODEX: 46.4% available now (estimate) / 51% weekly left; Account available - selection held; native launches; managed sessions need adoption evidence
     Capacity: 46.4% available now (estimate) / 51% weekly left; normal policy
     Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
     Next reset: +18% available at 2026-09-12T14:00:00.0000000+00:00; assumes no further consumption.
@@ -2523,10 +2523,10 @@ window:
     5h used: 38%; weekly used: 54%
   Claude Reserve: ok
     5h used: 8%; weekly used: 17%
-  Codex Work [work]: NEXT LAUNCH
+  Codex Work [work]: AVAILABLE
     codex 300m: 26% used; reset observed-active
     codex 10080m: 41% used; reset observed-active
-  Codex Personal [personal]: AVAILABLE
+  Codex Personal [personal]: NEXT LAUNCH
     codex 10080m: 89% used; reset observed-active
 
 == windows that reset before the reading
@@ -2561,7 +2561,7 @@ window:
     Capacity: No account readable now; normal policy
     Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
     Includes reserve allowance.
-  CODEX: 11% available now (estimate); Ready for next launch; native launches; managed sessions need adoption evidence
+  CODEX: 11% available now (estimate); Account available - selection held; native launches; managed sessions need adoption evidence
     Capacity: 11% available now (estimate); normal policy
     Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
     Next reset: +89% available at 2026-09-13T06:00:00.0000000+00:00; assumes no further consumption.
@@ -2634,7 +2634,7 @@ window:
     Capacity: 83.3% available now (estimate) / 83.3% weekly left; normal policy
     Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
     Includes reserve allowance.
-  CODEX: 4.4% available now (estimate) / 51% weekly left; Ready for next launch; native launches; managed sessions need adoption evidence
+  CODEX: 4.4% available now (estimate) / 51% weekly left; Account available - selection held; native launches; managed sessions need adoption evidence
     Capacity: 4.4% available now (estimate) / 51% weekly left; normal policy
     Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
     Next reset: +60% available at 2026-09-12T14:00:00.0000000+00:00; assumes no further consumption.
@@ -2947,7 +2947,7 @@ window:
     Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
     Next reset: +6.3% available at 2026-09-12T13:23:00.0000000+00:00; assumes no further consumption.
     Includes reserve allowance.
-  CODEX: 48.8% available now (estimate) / 51% weekly left; Ready for next launch; native launches; managed sessions need adoption evidence
+  CODEX: 48.8% available now (estimate) / 51% weekly left; Account available - selection held; native launches; managed sessions need adoption evidence
     Capacity: 48.8% available now (estimate) / 51% weekly left; normal policy
     Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
     Next reset: +15.6% available at 2026-09-12T14:00:00.0000000+00:00; assumes no further consumption.
@@ -3256,7 +3256,7 @@ window:
     Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
     Next reset: +6.7% available at 2026-09-12T16:00:00.0000000+00:00; assumes no further consumption.
     Includes reserve allowance.
-  CODEX: 40% available now (estimate) / 65.8% weekly left; Ready for next launch; native launches; managed sessions need adoption evidence
+  CODEX: 40% available now (estimate) / 65.8% weekly left; Account available - selection held; native launches; managed sessions need adoption evidence
     Capacity: 40% available now (estimate) / 65.8% weekly left; normal policy
     Membership: 2 enabled; 0 disabled; 0 duplicate entries excluded.
     Next reset: +60% available at 2026-09-12T14:00:00.0000000+00:00; assumes no further consumption.

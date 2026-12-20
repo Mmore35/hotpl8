@@ -8,6 +8,8 @@ use std::time::UNIX_EPOCH;
 
 use crate::agent::instant;
 use crate::capacity::{detected_plan, fresh_timestamp};
+use crate::contract::setting;
+use crate::critical::critical_setting;
 use crate::files;
 use crate::insights::{health, read_snapshot};
 use crate::json;
@@ -15,7 +17,7 @@ use crate::obj;
 use crate::overview::park_candidates;
 use crate::policy::{actions, assert_codex_policy, assert_policy};
 use crate::ps::*;
-use crate::registry::{configured_providers, provider_accounts, provider_driver, provider_view};
+use crate::registry::{configured_providers, copy, provider_account_rows, provider_accounts, provider_driver, provider_view};
 use crate::time::{Dto, TICKS_PER_SECOND};
 use crate::version::version;
 
@@ -128,6 +130,117 @@ pub fn facts(root: &Path, directory: &Path, found: Found, now: Dto) -> R<V> {
         "parkCandidates" => i32::try_from(parked).unwrap_or(i32::MAX),
         "continue" => continued,
     })
+}
+
+/// A percentage as a person wrote it: whole ones without a decimal point.
+fn percent(value: f64) -> V {
+    if value.fract() == 0.0 {
+        V::I32(value as i32)
+    } else {
+        V::Dbl(value)
+    }
+}
+
+/// What each Codex provider keeps back of a work account's allowance, and the change that
+/// would let it be used: the emergency settings, entered at the largest work margin and
+/// drained to zero. Reserve accounts keep their own margins either way. `state` is `offer`,
+/// `using` (nothing to change), `custom` (emergency settings a person chose, which are not
+/// written over), `impossible` (no threshold can be both entered and left) or `none` (no
+/// work account, or no margin to use).
+pub fn allowance(policy: &V) -> R<Vec<V>> {
+    assert_policy(policy)?;
+    let accounts = provider_account_rows(policy)?;
+    let mut out = Vec::new();
+    for registration in configured_providers(policy, false)? {
+        if !provider_driver(&registration.g("driver")?)?.g("provider")?.eq_s("codex")? {
+            continue;
+        }
+        let id = registration.g("id")?.s()?;
+        let part = registration.g("policy")?;
+        let (mut work_accounts, mut reserve_accounts) = (0, 0);
+        for account in &accounts {
+            if account.g("provider")?.s()? != id || account.g("disabled")?.t()? {
+                continue;
+            }
+            if account.g("reserve")?.t()? {
+                reserve_accounts += 1;
+            } else {
+                work_accounts += 1;
+            }
+        }
+        let short = setting(&part, "margin5h", V::I32(25))?.dbl()?;
+        let weekly = setting(&part, "margin7d", V::I32(20))?.dbl()?;
+        let inherited = part.g("margin7dWork")?.is_null();
+        let work = if inherited { weekly } else { part.g("margin7dWork")?.dbl()? };
+        let cutoff = short.max(work);
+
+        let critical = part.g("critical")?;
+        let enabled = part.path(&["critical", "enabled"])?.is_true()?;
+        let drain = part.path(&["critical", "drainToZero"])?.t()?;
+        let enter = critical_setting(&part, "enterPercent", 20.0)?;
+        let exit = critical_setting(&part, "exitPercent", 25.0)?;
+        let floor = critical_setting(&part, "floorPercent", 1.0)?;
+
+        // The floor a threshold must still be at or above, and the exit strictly past it.
+        let proposed_enter = cutoff.max(1.0);
+        let proposed_exit = (proposed_enter + 5.0).min(100.0);
+        // Every new install carries the shipped block, switched off (policy.example.json).
+        // Its numbers, like the ones about to be proposed, are nobody's choice.
+        let chosen = |name: &str, shipped: f64, proposed: f64| -> R<bool> {
+            let value = critical.g(name)?;
+            if value.is_null() {
+                return Ok(false);
+            }
+            let value = value.dbl()?;
+            Ok(value != shipped && value != proposed)
+        };
+        let state = if work_accounts == 0 || cutoff <= 0.0 {
+            "none"
+        } else if enabled && (drain || floor == 0.0) && enter >= cutoff {
+            "using"
+        } else if critical.t()?
+            && (enabled
+                || chosen("enterPercent", 20.0, proposed_enter)?
+                || chosen("exitPercent", 25.0, proposed_exit)?
+                || chosen("floorPercent", 1.0, 1.0)?)
+        {
+            "custom"
+        } else if proposed_exit <= proposed_enter {
+            "impossible"
+        } else {
+            "offer"
+        };
+        let proposed = if state == "offer" {
+            let next = if critical.t()? { copy(&critical)? } else { obj! {} };
+            next.add_member("enabled", true.into(), true)?;
+            next.add_member("enterPercent", percent(proposed_enter), true)?;
+            next.add_member("exitPercent", percent(proposed_exit), true)?;
+            next.add_member("drainToZero", true.into(), true)?;
+            next
+        } else {
+            V::Null
+        };
+        out.push(obj! {
+            "provider" => id.as_str(),
+            "name" => registration.g("name")?,
+            "state" => state,
+            "workAccounts" => work_accounts,
+            "reserveAccounts" => reserve_accounts,
+            "short" => percent(short),
+            "work" => percent(work),
+            "reserve" => percent(weekly),
+            "workInherited" => inherited,
+            "emergency" => obj! {
+                "enabled" => enabled,
+                "enter" => percent(enter),
+                "exit" => percent(exit),
+                "floor" => percent(if drain { 0.0 } else { floor }),
+            },
+            "gap" => enabled && work_accounts > 0 && enter < cutoff,
+            "proposed" => proposed,
+        });
+    }
+    Ok(out)
 }
 
 fn count(items: usize) -> i32 {
@@ -296,6 +409,77 @@ mod tests {
         assert_eq!(count(0.0), r#"{"is":2}"#);
         // A snapshot that is no longer fresh is evidence of nothing.
         assert_eq!(count(3600.0), r#"{"is":0}"#);
+    }
+
+    /// One Codex part with these members beside two accounts, the second a reserve.
+    fn margins(members: &str) -> V {
+        let policy = format!(
+            r#"{{"schemaVersion":2,"mode":"automate","codex":{{"slots":[{{"id":"a","home":"home A"}},{{"id":"b","home":"home B"}}],"prefer":["a","b"],"reserve":["b"],"margin5h":25,"margin7d":20,"margin7dWork":5{members}}}}}"#
+        );
+        json::parse_asked(policy.as_bytes()).unwrap()
+    }
+    fn said(policy: &V, name: &str) -> String {
+        packaged_data(&root());
+        let rows = allowance(policy).unwrap();
+        assert_eq!(rows.len(), 1);
+        json::compact(&obj! {"is" => rows[0].g(name).unwrap()}, 12).unwrap()
+    }
+
+    #[test]
+    fn ordinary_margins_are_offered_an_emergency_threshold_that_covers_them() {
+        let policy = margins("");
+        assert_eq!(said(&policy, "state"), r#"{"is":"offer"}"#);
+        assert_eq!(said(&policy, "proposed"), r#"{"is":{"enabled":true,"enterPercent":25,"exitPercent":30,"drainToZero":true}}"#);
+        assert_eq!((said(&policy, "workAccounts"), said(&policy, "reserveAccounts")), (r#"{"is":1}"#.into(), r#"{"is":1}"#.into()));
+        assert_eq!((said(&policy, "work"), said(&policy, "reserve")), (r#"{"is":5}"#.into(), r#"{"is":20}"#.into()));
+        // What a person set beside them is kept, and settings that say what is proposed are not a choice against it.
+        let kept = margins(r#","critical":{"enabled":false,"enterPercent":25,"exitPercent":30,"dwellSeconds":600,"advantagePercent":0}"#);
+        assert_eq!(
+            said(&kept, "proposed"),
+            r#"{"is":{"dwellSeconds":600,"advantagePercent":0,"enabled":true,"enterPercent":25,"exitPercent":30,"drainToZero":true}}"#
+        );
+    }
+
+    /// What install.ps1 and first-time setup write, once an account is in it: the case the
+    /// offer exists for.
+    #[test]
+    fn a_new_install_is_offered_its_remaining_allowance() {
+        let shipped = std::fs::read(root().join("policy.example.json")).unwrap();
+        let policy = json::parse_asked(shipped.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&shipped)).unwrap();
+        let enrolled = json::parse_asked(br#"{"slots":[{"id":"a","home":"home A"}]}"#).unwrap();
+        policy.g("codex").unwrap().add_member("slots", enrolled.g("slots").unwrap(), true).unwrap();
+        assert_eq!(said(&policy, "state"), r#"{"is":"offer"}"#);
+        assert_eq!(
+            said(&policy, "proposed"),
+            r#"{"is":{"floorPercent":1,"pollSeconds":60,"dwellSeconds":900,"advantagePercent":10,"enabled":true,"enterPercent":25,"exitPercent":30,"drainToZero":true}}"#
+        );
+    }
+
+    #[test]
+    fn emergency_settings_a_person_chose_are_not_written_over() {
+        for critical in [r#"{"enabled":true}"#, r#"{"enabled":true,"enterPercent":25,"exitPercent":30}"#, r#"{"enterPercent":40,"exitPercent":45}"#, r#"{"floorPercent":3}"#] {
+            let policy = margins(&format!(r#","critical":{critical}"#));
+            assert_eq!(said(&policy, "state"), r#"{"is":"custom"}"#, "{critical}");
+            assert_eq!(said(&policy, "proposed"), r#"{"is":null}"#, "{critical}");
+        }
+        let gap = margins(r#","critical":{"enabled":true,"enterPercent":10,"exitPercent":15}"#);
+        assert_eq!(said(&gap, "gap"), r#"{"is":true}"#);
+    }
+
+    #[test]
+    fn nothing_is_offered_where_nothing_would_change() {
+        let using = margins(r#","critical":{"enabled":true,"enterPercent":25,"exitPercent":30,"drainToZero":true}"#);
+        assert_eq!(said(&using, "state"), r#"{"is":"using"}"#);
+        let nothing = json::parse_asked(br#"{"schemaVersion":2,"mode":"automate","codex":{"slots":[{"id":"a","home":"h"}],"prefer":["a"],"reserve":["a"]}}"#).unwrap();
+        assert_eq!(said(&nothing, "state"), r#"{"is":"none"}"#);
+        let spent = json::parse_asked(br#"{"schemaVersion":2,"mode":"automate","codex":{"slots":[{"id":"a","home":"h"}],"prefer":["a"],"margin5h":0,"margin7d":20,"margin7dWork":0}}"#).unwrap();
+        assert_eq!(said(&spent, "state"), r#"{"is":"none"}"#);
+        let whole = json::parse_asked(br#"{"schemaVersion":2,"mode":"automate","codex":{"slots":[{"id":"a","home":"h"}],"prefer":["a"],"margin5h":100}}"#).unwrap();
+        assert_eq!(said(&whole, "state"), r#"{"is":"impossible"}"#);
+        // A work account that falls back to the weekly margin is named as doing so.
+        assert_eq!(said(&whole, "workInherited"), r#"{"is":true}"#);
+        let claude = json::parse_asked(br#"{"schemaVersion":2,"mode":"automate","prefer":[1]}"#).unwrap();
+        assert!(allowance(&claude).unwrap().is_empty());
     }
 
     #[test]

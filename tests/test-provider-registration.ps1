@@ -160,6 +160,7 @@ function Read-CodexQuota {param($AccountHome,$Executable,$TimeoutMs) [pscustomob
 Add-Hotpl8RegisteredAccount $state 'fictional' 'one' $homePath 'PRIVATE-FIXTURE-LABEL' -MigratePolicy|Out-Null
 $policy=Read-Hotpl8Json $policyPath
 Assert ($policy.schemaVersion -eq 3 -and $policy.providers.fictional.slots[0].id -eq 'one') 'registered enrollment missing'
+Assert (@(Get-Hotpl8Allowance $policy|Where-Object {$_.provider -ceq 'fictional' -and $_.state -eq 'offer'}).Count -eq 1) 'a registered Codex-driven provider has no allowance choice'
 Assert ($policy.mode -eq 'monitor' -and -not $policy.switchEnabled) 'migration enabled actions'
 $enrolled=(Get-FileHash $policyPath).Hash
 Add-Hotpl8RegisteredAccount $state 'fictional' 'one' $homePath 'PRIVATE-FIXTURE-LABEL'|Out-Null

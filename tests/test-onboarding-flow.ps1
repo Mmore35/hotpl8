@@ -65,6 +65,87 @@ try{
         }
         Assert ($asked.count -eq 0)
     }
+    function AllowanceFixture([string]$Name,[scriptblock]$Shape={param($policy)}){
+        $where=Join-Path $lab ('allowance-'+$Name);[void][IO.Directory]::CreateDirectory($where)
+        $policy=[pscustomobject]@{schemaVersion=2;mode='automate';codex=[pscustomobject]@{
+            slots=@([pscustomobject]@{id='work';home=(Join-Path $where 'work')},[pscustomobject]@{id='spare';home=(Join-Path $where 'spare')})
+            prefer=@('work','spare');reserve=@('spare');margin5h=25;margin7d=20;margin7dWork=5
+            critical=[pscustomobject]@{dwellSeconds=600}}}
+        & $Shape $policy
+        Write-Hotpl8Text (Join-Path $where 'policy.json') ($policy|ConvertTo-Json -Depth 24)
+        return $where
+    }
+    function AllowanceState([string]$Where){(Get-Hotpl8Allowance (Read-Hotpl8Json (Join-Path $Where 'policy.json'))).state}
+    Check 'setup offers the remaining allowance, and only 1 changes the policy' {
+        $where=AllowanceFixture offered;$path=Join-Path $where 'policy.json';$original=[IO.File]::ReadAllText($path);$before=(Get-FileHash $path).Hash
+        $asked=@{count=0;answer=''}
+        foreach($answer in @('','2','y','yes')){$asked.answer=$answer;[void]@(Request-Hotpl8Allowance $where codex {$asked.count++;$asked.answer})}
+        Assert ($asked.count -eq 4 -and (Get-FileHash $path).Hash -eq $before) 'only 1 may change the policy'
+        $text=@(Request-Hotpl8Allowance $where codex {$asked.count++;'1'}) -join ' '
+        $saved=Read-Hotpl8Json $path
+        Assert ($saved.codex.critical.enabled -eq $true -and $saved.codex.critical.enterPercent -eq 25 -and $saved.codex.critical.exitPercent -eq 30 -and $saved.codex.critical.drainToZero -eq $true) 'the emergency settings were not saved'
+        Assert ($saved.codex.critical.dwellSeconds -eq 600 -and $saved.codex.margin5h -eq 25 -and $saved.codex.margin7d -eq 20 -and $saved.codex.margin7dWork -eq 5 -and @($saved.codex.reserve)[0] -eq 'spare') 'another setting changed'
+        Assert ([IO.File]::ReadAllText((Join-Path $where 'policy.previous.json')) -ceq $original) 'the earlier policy was not kept'
+        Assert ($text.Contains('5-hour allowance and 5% of its week') -and $text.Contains('now uses its remaining allowance') -and $text.Contains('critical.enabled to false')) $text
+        $enabled=(Get-FileHash $path).Hash
+        $text=@(Request-Hotpl8Allowance $where codex {$asked.count++;'1'})
+        Assert ($asked.count -eq 5 -and -not $text.Count -and (Get-FileHash $path).Hash -eq $enabled) 'nothing is asked once the allowance is used'
+        # Undone as setup says to, the same choice is offered again.
+        $saved.codex.critical.enabled=$false;Write-Hotpl8Text $path ($saved|ConvertTo-Json -Depth 24)
+        Assert ((AllowanceState $where) -eq 'offer') 'undo left nothing to choose'
+    }
+    Check 'setup run again on connected accounts offers before any sign-in' {
+        $where=AllowanceFixture revisit;$path=Join-Path $where 'policy.json';$before=(Get-FileHash $path).Hash
+        $asked=@{questions=@();answers=@()}
+        $ask={param($question) $asked.questions+=$question;$next,$rest=$asked.answers;$asked.answers=@($rest);$next}
+        $asked.answers=@('','');$went=''
+        $text=@(Show-Hotpl8AllowanceChoice $where codex ([ref]$went) $ask) -join ' '
+        Assert ($went -eq 'done' -and $asked.questions.Count -eq 2 -and (Get-FileHash $path).Hash -eq $before) $went
+        Assert ($text.Contains('Current limits kept.') -and $text.Contains('hotpl8 add -Provider codex')) $text
+        $asked.answers=@('1','y');$went=''
+        [void]@(Show-Hotpl8AllowanceChoice $where codex ([ref]$went) $ask)
+        Assert ($went -eq 'connect' -and (Read-Hotpl8Json $path).codex.critical.drainToZero -eq $true) $went
+        # Nothing left to choose, another provider, or no policy yet: setup goes on as before.
+        $asked.questions=@();$went=''
+        foreach($case in @(@($where,'codex'),@($where,'claude'),@((Join-Path $lab 'allowance-none'),'codex'))){[void]@(Show-Hotpl8AllowanceChoice $case[0] $case[1] ([ref]$went) $ask)}
+        Assert ($went -eq '' -and $asked.questions.Count -eq 0) $went
+    }
+    Check 'chosen emergency settings, other providers and a changed policy are left alone' {
+        $asked=@{count=0}
+        $custom=AllowanceFixture custom {param($policy) $policy.codex.critical=[pscustomobject]@{enabled=$true}};$path=Join-Path $custom 'policy.json';$before=(Get-FileHash $path).Hash
+        $text=@(Request-Hotpl8Allowance $custom codex {$asked.count++;'1'}) -join ' '
+        Assert ($asked.count -eq 0 -and (Get-FileHash $path).Hash -eq $before -and $text.Contains('left as they are')) $text
+        $offered=AllowanceFixture other;$path=Join-Path $offered 'policy.json';$before=(Get-FileHash $path).Hash
+        $text=@(Request-Hotpl8Allowance $offered claude {$asked.count++;'1'})
+        Assert ($asked.count -eq 0 -and -not $text.Count -and (Get-FileHash $path).Hash -eq $before) 'a Claude setup asked about Codex'
+        Reject {Request-Hotpl8Allowance $offered codex {$edited=Read-Hotpl8Json $path;$edited.codex.margin5h=10;Write-Hotpl8Text $path ($edited|ConvertTo-Json -Depth 24);'1'}}
+        $kept=Read-Hotpl8Json $path
+        Assert ($kept.codex.margin5h -eq 10 -and $null -eq $kept.codex.critical.enabled) 'a change made while asking was written over'
+    }
+    Check 'the allowance choice saves in a version 3 policy and versions a legacy one only on 1' {
+        $three=AllowanceFixture three {param($policy)
+            $part=$policy.codex;$policy.PSObject.Properties.Remove('codex');$policy.schemaVersion=3
+            $policy|Add-Member NoteProperty providers ([pscustomobject]@{codex=$part})}
+        [void]@(Request-Hotpl8Allowance $three codex {'1'})
+        $saved=Read-Hotpl8Json (Join-Path $three 'policy.json')
+        Assert ($saved.schemaVersion -eq 3 -and $saved.providers.codex.critical.drainToZero -eq $true -and -not $saved.codex) 'not saved under providers'
+        $legacy=AllowanceFixture legacy {param($policy) $policy.PSObject.Properties.Remove('schemaVersion');$policy.PSObject.Properties.Remove('mode');$policy.codex.PSObject.Properties.Remove('critical')}
+        $path=Join-Path $legacy 'policy.json';$before=(Get-FileHash $path).Hash
+        $actions=Get-Hotpl8Actions (Read-Hotpl8Json $path) $false
+        [void]@(Request-Hotpl8Allowance $legacy codex {''})
+        Assert ((Get-FileHash $path).Hash -eq $before) 'keeping the limits migrated the policy'
+        [void]@(Request-Hotpl8Allowance $legacy codex {'1'})
+        $saved=Read-Hotpl8Json $path;$after=Get-Hotpl8Actions $saved $false
+        Assert ($saved.schemaVersion -eq 2 -and $saved.codex.critical.enabled -eq $true) 'legacy policy not versioned'
+        foreach($name in @($actions.Keys)){Assert ($after[$name] -eq $actions[$name]) ('migration changed '+$name)}
+    }
+    Check 'doctor names what Codex holds back without changing it' {
+        $where=AllowanceFixture doctor {param($policy) $policy.codex.PSObject.Properties.Remove('margin7dWork')};$path=Join-Path $where 'policy.json';$before=(Get-FileHash $path).Hash
+        $rows=@(Get-Hotpl8Allowance (Read-Hotpl8Json $path))
+        $text=(Format-Hotpl8Doctor (Get-Hotpl8Doctor $where) @() $rows) -join ' '
+        Assert ($text.Contains('25% of its 5-hour allowance and 20% of its week') -and $text.Contains('Reserve accounts keep 25% and 20%') -and $text.Contains('margin7dWork is not set') -and $text.Contains('one work account') -and $text.Contains('hotpl8 setup -Provider codex')) $text
+        Assert ((Get-FileHash $path).Hash -eq $before)
+    }
     Check 'one existing account completes without any provider login' {
         $r=BeginFixture existing;$script:candidates=@(Candidate only)
         $before=$script:logins;$r=RunFixture $r

@@ -16,8 +16,26 @@ const blockedEnv = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', 'CO
 // HotPl8's policy has no Codex account, so it has none to give. Nothing is wrong to check:
 // T3 is told what to do, and the session is never started on a sign-in HotPl8 did not choose.
 const NOT_SET_UP = 'HotPl8 has no Codex account. Add one with `hotpl8 setup`.';
-const told = code => code === 'routing_not_set_up' ? NOT_SET_UP
-  : `HotPl8: ${code}. Check HotPl8 status/refresh and the T3 integration diagnostics.`;
+// Why a turn was held, from a HotPl8 broker that says. Only this shape is read, and it is
+// copied field by field: any other answer, or an older broker, gets the code alone.
+const WINDOWS = { weekly: 'weekly', short: '5-hour', other: 'usage' };
+const percent = n => Number.isFinite(n) && n >= 0 && n <= 100;
+function holdDetail(detail) {
+  if (detail?.version !== 1 || detail.reason !== 'usage_buffer' || !Array.isArray(detail.windows)) return undefined;
+  const { windows } = detail;
+  if (!windows.length || windows.length > 4) return undefined;
+  if (!windows.every(w => Object.hasOwn(WINDOWS, w?.window) && percent(w.leftPercent) && percent(w.bufferPercent))) return undefined;
+  return { version: 1, reason: 'usage_buffer', reserve: detail.reserve === true, emergency: detail.emergency === true,
+    windows: windows.map(({ window, leftPercent, bufferPercent }) => ({ window, leftPercent, bufferPercent })) };
+}
+function told(code, hold) {
+  if (code === 'routing_not_set_up') return NOT_SET_UP;
+  if (!hold) return `HotPl8: ${code}. Check HotPl8 status/refresh and the T3 integration diagnostics.`;
+  const left = hold.windows.map(w => `${w.leftPercent}% ${WINDOWS[w.window]} left, ${w.bufferPercent}% buffer`).join('; ');
+  const next = hold.reserve ? 'A reserve account keeps its buffer.' : hold.emergency ? 'Wait for the reset.'
+    : 'Run `hotpl8 doctor` to use the remaining allowance or keep the buffer.';
+  return `HotPl8: ${code}. Held by the usage buffer: ${left}. ${next}`;
+}
 
 function killTree(proc) {
   if (!proc.pid || proc.exitCode !== null) return;
@@ -169,7 +187,11 @@ export function createBroker(config) {
       try {
         const result = JSON.parse(output.replace(/^\uFEFF/, ''));
         output = '';
-        if (code !== 0 || result.error) throw error(/^routing_[a-z_]+$/.test(result.error) ? result.error : 'routing_broker_failed');
+        if (code !== 0 || result.error) {
+          const refused = error(/^routing_[a-z_]+$/.test(result.error) ? result.error : 'routing_broker_failed');
+          if (refused.code === 'routing_unavailable') refused.hold = holdDetail(result.detail);
+          throw refused;
+        }
         if (!result.slot || !result.home || !result.meter) throw error('routing_broker_failed');
         resolveRoute(result);
       } catch (err) { reject(err.code ? err : error('routing_broker_failed')); }
@@ -217,8 +239,8 @@ export class CodexBridge {
       this.toNative({ id, method, params });
     });
   }
-  fail(message, code = 'routing_failed') {
-    if (own(message, 'id')) this.toClient({ id: message.id, error: { code: -32001, message: told(code) } });
+  fail(message, code = 'routing_failed', hold = undefined) {
+    if (own(message, 'id')) this.toClient({ id: message.id, error: { code: -32001, message: told(code, hold), ...(hold && { data: { hotpl8: hold } }) } });
   }
   client(message) {
     if (typeof message.id === 'string' && message.id.startsWith('hotpl8-internal-')) { this.fail(message, 'routing_reserved_id'); return Promise.resolve(); }
@@ -231,9 +253,9 @@ export class CodexBridge {
     const followup = message.method === 'turn/start' && this.active.has(message.params?.threadId) && thread &&
       (!message.params.model || message.params.model === thread.model) && (!message.params.cwd || message.params.cwd === thread.cwd);
     if (this.initialized && (followup || ['turn/steer', 'turn/interrupt'].includes(message.method))) {
-      return this.dispatch(message).catch(err => this.fail(message, err.code || 'routing_failed'));
+      return this.dispatch(message).catch(err => this.fail(message, err.code || 'routing_failed', err.hold));
     }
-    this.serial = this.serial.then(() => this.dispatch(message)).catch(err => this.fail(message, err.code || 'routing_failed'));
+    this.serial = this.serial.then(() => this.dispatch(message)).catch(err => this.fail(message, err.code || 'routing_failed', err.hold));
     return this.serial;
   }
   select(cwd = this.cwd, background = false, routeOperation = 'select') {
