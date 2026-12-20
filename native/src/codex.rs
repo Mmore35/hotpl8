@@ -82,15 +82,22 @@ fn codex_members(codex: &V, part: &V) -> R<Vec<V>> {
 /// overview and the account list all ask this, so they name the same one. It reads and
 /// writes nothing.
 pub fn next_codex_slot(codex: &V, part: &V, meter: &str, now: Dto) -> R<V> {
+    Ok(next_codex_choice(codex, part, meter, now)?.0)
+}
+
+/// The slot and whether a lapsed choice alone kept us from naming a new one.
+/// A hold can already have left the decision without a target.
+pub fn next_codex_choice(codex: &V, part: &V, meter: &str, now: Dto) -> R<(V, bool)> {
     let members = codex_members(codex, part)?;
     if members.is_empty() {
-        return Ok(V::Null);
+        return Ok((V::Null, false));
     }
     let decision = next_codex_decision(codex, &members, part, meter, now)?;
+    let target = decision.g("targetSlot")?;
     if choice_lapsed(codex, &members, part, meter, decision.path(&["critical", "active"])?.t()?, now)? {
-        return Ok(V::Null);
+        return Ok((V::Null, target.t()?));
     }
-    decision.g("targetSlot")
+    Ok((target, false))
 }
 
 /// Whether the account the last collection chose no longer holds: a decision no longer
@@ -442,6 +449,26 @@ mod tests {
             ["Codex: next launch = a |  | observed 2026-09-13T12:00:00.0000000+00:00", "  a [a] eligible | quota observed 2026-09-13T12:00:00.0000000+00:00", &window(90), other, &window(90)]
         );
         crate::time::set_zone(None);
+    }
+
+    #[test]
+    fn overview_distinguishes_a_lapsed_choice_from_a_selection_hold() {
+        crate::display::packaged_data(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+        let noon = "2026-09-13T12:00:00.0000000+00:00";
+        let now = Dto::parse(noon).ok().unwrap();
+        let policy = parse(r#"{"codex":{"prefer":["a","b"],"defaultMeter":"codex","margin7dWork":5,"order":"soonest-reset","reserve":[],"margin5h":25,"margin7d":20,"slots":[{"id":"a"},{"id":"b"}]}}"#, "").ok().unwrap();
+        let shown = |extra: &str| {
+            let old = slot("a", "2026-09-13T10:00:00.0000000+00:00", 10);
+            let fresh = slot("b", noon, 10);
+            let text = format!(r#"{{"providers":{{"codex":{{"slots":[{old},{fresh}],"defaultMeter":"codex","recommendedSlot":"a"{extra}}}}}}}"#);
+            let snapshot = parse(&text, "").ok().unwrap();
+            let overview = crate::overview::provider_overview(&snapshot, &policy, now).ok().unwrap().g("codex").ok().unwrap();
+            assert!(overview.g("selected").ok().unwrap().is_null());
+            overview.g("availability").ok().unwrap().s().ok().unwrap()
+        };
+        assert_eq!(shown(""), "Account available - refresh required");
+        assert_eq!(shown(r#","hold":{"slot":"a","until":"2026-09-13T13:00:00Z"}"#), "Account available - selection held");
+        assert_eq!(shown(r#","hold":{"slot":"a","until":"2026-09-13T11:00:00Z"}"#), "Account available - refresh required");
     }
 
     /// A choice the collection could not make is made again when it is shown, so status

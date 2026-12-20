@@ -3,7 +3,7 @@
 
 use crate::capacity::{fresh_timestamp, provider_capacity, quiet};
 use crate::claude::{claude_selection, margin_7d_for, model_block, test_ok, Accounts};
-use crate::codex::{codex_eligibility, next_codex_slot};
+use crate::codex::{codex_eligibility, next_codex_choice};
 use crate::contract::resolve_window;
 use crate::insights::health;
 use crate::observation::claude_observation;
@@ -261,10 +261,15 @@ fn native_overview(snapshot: &V, policy: &V, now: Dto, family: &str, in_use: boo
     } else {
         let codex = snapshot.path(&["providers", "codex"])?;
         if total > 0 {
-            selected = next_codex_slot(&codex, &part, meter, now)?;
-        }
-        if ready && !selected.t()? {
-            availability = "Account available - selection held".to_string();
+            let (slot, refresh_required) = next_codex_choice(&codex, &part, meter, now)?;
+            selected = slot;
+            if ready && !selected.t()? {
+                availability = if refresh_required {
+                    "Account available - refresh required"
+                } else {
+                    "Account available - selection held"
+                }.to_string();
+            }
         }
         automation = "native launches; managed sessions need adoption evidence";
     }

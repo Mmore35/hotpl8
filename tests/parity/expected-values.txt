@@ -110,18 +110,18 @@ sign-in near and past its end | answer 6ecbf35959be1ee0 | answer fd8e081a1f21836
 account signed out recently | answer fed6930774a17ee7 | answer fe509a3c0f6f7ec9 | answer c623b22a67e6401b | answer 4381e7a4e33cbbfb
 Codex plan ended | answer 6c1bfffc147a3bdf | answer 04ac283ca5e178b9 | answer 1d6092ac228073ec | answer f76735ed906de046
 same subscription enrolled twice | answer 0c575406c6606732 | answer 07f357d123069a84 | answer 5decf7f494f75296 | answer dbad71ae640cf4ad
-same slot observed twice | answer 515ed68ae2b330d3 | answer 7375c26bdddd5abc | answer 83aec396b947f265 | answer 79883eb408d5db4a
+same slot observed twice | answer ddbfb6c16b7baa31 | answer 9ed3fdd5b25f44df | answer be13ed66bb16bbf2 | answer 36118a1159f7e44c
 Codex account blocked until its reset | answer 18f4f8bd1acbd0b3 | answer 5f3513ed112a1303 | answer 472c51e0e9eef076 | answer 5918df00cba2b238
 Codex account blocked without a reason | answer 2203719fdcac6c93 | answer 53b7162cf48a40cb | answer b7e944247c764030 | answer 59394bb13183f16d
 Codex meter missing | answer cc8442036a779d0c | answer 3b864c8d8dcc093e | answer 811ce969d59c98e1 | answer 3187ff4b0065db0f
-Codex windows that do not add up | answer 07375391ec38d954 | answer 25d8addf23e47807 | answer 11304f5d07d562d0 | answer 64cf825a6205dcd1
+Codex windows that do not add up | answer 2cf8364389a7cb5e | answer 833d5b84795aae57 | answer 0f5bf832555d122e | answer 67410ef86967f93d
 Codex window with an unknown name | answer 14e80dda129d111a | answer c2637e8307223cf8 | answer db85d64f95f72a98 | answer 4c8c3d7d53851561
 windows that already reset | answer 9d1da7b6bf6d4b8e | answer cd54abb4e1d95d91 | answer 632359e2e73a1264 | answer 3ff8a240cb1df605
 windows that reset before the reading | answer f3d1735e5bbe8888 | answer 68c036dba929b62c | answer faebe4d05ca6e347 | answer 5f865d307c7b0720
-readings without usage | answer 9b4c18ddedff4c34 | answer a8ce1a6b402b8944 | answer 9a4dabbe18281d5d | answer 057a3541e1090566
+readings without usage | answer 84a2d95d4d552de2 | answer ae19c2a867707df0 | answer 7c29f00ecc6207ab | answer d3c0c1434a1783e7
 readings without reset times | answer 3bf17ec96f41bb4a | answer ef7a01273edee673 | answer 00c8c87910e93c21 | answer a152a2ae1005139f
 account marked not fresh | answer 1c3b7fa2b8dcb3a2 | answer c72136d56b51c2fd | answer 3d27a5a32d2a7e58 | answer bd97e04665a16856
-fully used | answer b94ca1e6791351e3 | answer dbcbd1a17d21c225 | answer ca2ae988597dc2f5 | answer 905d4858fa3b5514
+fully used | answer fe14bfc18b6d1169 | answer 02cc4c606b88f048 | answer 2321e6c2b45563bf | answer fdfba947690c0038
 fractional readings | answer 520859b3670d372a | answer 93782b3a5055d16d | answer 129c5cde3d00d3c2 | answer 85930efb9768264b
 fractional readings and automatic selection | answer dd5270d38b33659b | answer 5604156105c094b6 | answer e7264678cad2d4d0 | answer b83deec6d8eae11b
 fractional settings | answer 159e8249117dcabc | answer 1bce715a030e4bd0 | answer 4f1a5b4cfda747ac | answer 5b691b06f5b0ceaf
@@ -130,7 +130,7 @@ thirds | answer 6d0dcf991cd6db28 | answer 3dfdf58d2e7c3cf3 | answer 65cc79b9b048
 forecast hours | answer c1674f1127084783 | answer 077a6ce1ac13410b | answer 1d6092ac228073ec | answer f76735ed906de046
 forecast without a time to limit | answer 090a58d8cd9d49a8 | answer 700377825d50748d | answer 1d6092ac228073ec | answer f76735ed906de046
 large whole numbers | answer c1877bfb90775fe2 | answer 9e7854fc788f8465 | answer 1d6092ac228073ec | answer f76735ed906de046
-Codex margin beyond one hundred | answer fdaa47c4f41be916 | answer 942cc95f3ec77465 | answer e5898e8a4aef962a | answer 18dba790436ed56a
+Codex margin beyond one hundred | answer 7a34660de7f0a15d | answer b7a27fddbe4cdb3b | answer 52c8cac945829040 | answer 982433e29e69b077
 stored decisions | answer 7398acdcff3e1e68 | answer cba839a56f35dd8d | answer 169c5598a8535708 | answer 6932d7ddbd7d09a8
 stored decisions for another provider | answer 9df529ddd958f0ec | answer e7f31337a3bb441b | answer 1d6092ac228073ec | answer f76735ed906de046
 announcements | answer 0237a005032dd20f | answer fc882de8cb87e865 | answer 9541a8d14e0baaff | answer 6cd3120282914e58
@@ -156,7 +156,7 @@ empty policy file | stopped dec21719bcd30400 | stopped dec21719bcd30400 | stoppe
 generation time that is not a time | stopped b4deabdef1777552 | stopped b4deabdef1777552 | stopped b4deabdef1777552 | stopped b4deabdef1777552
 labels outside ASCII | answer 6a0c1405519baacd | answer cc952481969b6cc0 | answer 1d6092ac228073ec | answer f76735ed906de046
 number with an exponent | answer 587d67553baf0ebb | answer e9b247e79045ff18 | answer 1d6092ac228073ec | answer 8ae6ec7e01e42821
-readings too small to write without an exponent | answer 2f04b3b267c45724 | answer c2952de6dd49e575 | answer f1a928578b07c4a4 | answer 2509dbdcd24268c2
+readings too small to write without an exponent | answer 30496b49a12390fe | answer 69cf2ce6aad3b84e | answer 4ad6409cd1996baa | answer 5df8cf0528c292b7
 reading too large to write without an exponent | answer 45013c94b4bd5dea | answer bb1d55ccec673d4a | answer 6ca78e9a822be526 | answer 34623a779d42ef07
 text where a percentage belongs | answer 53a2568815098781 | answer 467917560573632b | answer 19c6a865bf3c4c63 | answer db8a150e2b947043
 usage that is an object | answer a04d9f42612b31de | answer 9f28a3430c196433 | answer e2283cd31c0334da | answer b318d135ec7e8ead
