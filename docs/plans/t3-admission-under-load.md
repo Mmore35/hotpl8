@@ -33,6 +33,10 @@ for an idle machine, and from how many readers a working session added.
   25 seconds from the moment it was started; the broker's own 20-second deadline
   began only once PowerShell had loaded. Several seconds of startup on a loaded
   machine left the bridge's timer to fire first: `routing_broker_failed`.
+- **One read that timed out ended the request early.** This was found later. With
+  one eligible account, a single native read over its 12 seconds was reported as
+  `routing_unavailable` with more than half of the request's 30 seconds unused,
+  although such a read is usually followed by an ordinary one.
 
 ## Implementation
 
@@ -58,6 +62,10 @@ for an idle machine, and from how many readers a working session added.
    Every notification still reaches the client. Collector publications, policy
    changes and control changes still validate at once.
 7. Stop a session's brokers when it closes.
+8. Set an account whose read timed out aside as well, but only once. When no
+   eligible peer can serve, read it a second time in what is left of the 30
+   seconds. A second timeout is final. Refresh and background validation do not
+   repeat a timed-out read, and no other failure is repeated by anyone.
 
 Selection, eligibility, quota margins, bindings, active-work deferral, the
 account lock and what the broker returns are unchanged.
@@ -65,7 +73,9 @@ account lock and what the broker returns are unchanged.
 ## What this does not change
 
 - A native read slower than 12 seconds is still a failed read, for the collector
-  and for admission alike.
+  and for admission alike. An admission may make a second one; it is never given
+  more than 12 seconds for either. A machine that stays that slow for longer than
+  the request lasts still refuses it.
 - A request that cannot be admitted now says so after up to 30 seconds of
   validation, not 20.
 - A policy, hold or status change that lands while an admission is validating
@@ -79,6 +89,9 @@ account lock and what the broker returns are unchanged.
   and is given the collector's full bound.
 - A single eligible account whose lock is held for eight seconds is admitted
   once the lock is released, with one native read.
+- A single eligible account whose first read times out is admitted by a second
+  one. Two timeouts refuse it, after exactly two reads. With an eligible peer, the
+  peer is admitted and the slow account is not read again.
 - A background validation that finds the lock held answers within one attempt,
   records no event and shows no diagnostic. An admission behind a lock that is
   never released fails with `routing_account_busy` at its deadline.

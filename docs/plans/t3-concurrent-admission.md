@@ -44,8 +44,11 @@ compiled integration fixture exercises overlapping title/chat admissions.
 - Run the T3 Windows/protocol suites, existing Codex regression, static checks
   and the full CI workflow before merging.
 
-The waits and deadlines above were later lengthened for saturated machines; see
-[admission under load](t3-admission-under-load.md).
+The waits and deadlines above were later lengthened for saturated machines, and a
+validation read that timed out is now made once more; see
+[admission under load](t3-admission-under-load.md). Item 5 stands: that read comes
+before any turn is submitted, and authentication, process and transport failures
+are still not retried.
 
 No native credential migration is required. Initial installations pinned their
 source snapshot; the [managed delivery repair](t3-managed-delivery.md) supersedes

@@ -258,7 +258,9 @@ New chat and helper inference admissions have 30 seconds for validation in all. 
 read may take the 12 seconds the collector allows it, so a machine slow enough
 to stretch every read does not make every account look unavailable. A busy
 account is waited on for 6.5 seconds at a time and tried again until the
-deadline. The bridge allows the broker 40 seconds including its own startup.
+deadline. An account whose read timed out is read once more in the time left when
+no other account can serve; any other failed read is final for that request.
+The bridge allows the broker 40 seconds including its own startup.
 See [admission under load](plans/t3-admission-under-load.md).
 A collector's cached `home_busy`
 reading can be reconsidered only while its retained quota is fresh, and always
