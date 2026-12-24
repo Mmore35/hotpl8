@@ -277,7 +277,8 @@ fn admitted(route: &Route, request: &V, held: &mut Option<V>) -> R<V> {
     // fresh limits arrive can still serve if a better one fails. Each home is read once,
     // and one more pass may choose among those already read. A home whose lock stayed busy
     // has not been read: it is set aside while the others are tried, and tried again until
-    // the time is up.
+    // the time is up. A read that timed out says nothing of the account either: when no
+    // other can serve, an admission reads it once more in the time it has left.
     let same = |left: &str, right: &str| left.eq_ignore_ascii_case(right);
     // Every account as it was last judged, kept when it is dropped from the choice, so that
     // a refusal can still say why. One that could not be read leaves the reason unsaid.
@@ -286,6 +287,8 @@ fn admitted(route: &Route, request: &V, held: &mut Option<V>) -> R<V> {
     let mut validated: Vec<(String, Rc<Account>)> = Vec::new();
     let mut busy: Vec<V> = Vec::new();
     let mut locked: Vec<String> = Vec::new();
+    let mut late: Vec<V> = Vec::new();
+    let mut timed_out: Vec<String> = Vec::new();
     let mut settled = 0;
     let directory = request.g("cwd")?.s()?;
     while settled <= slots.len() {
@@ -294,11 +297,12 @@ fn admitted(route: &Route, request: &V, held: &mut Option<V>) -> R<V> {
         }
         let first = decision(route, &rows, &part, &policy, &meter, request, (route.clock)()?)?;
         if !first.g("actionPermitted")?.t()? {
-            // Only a lock stands between this admission and the homes set aside. They are
-            // decided with again: a setting that stops the action still does, and is the
-            // reason given then.
-            if !busy.is_empty() {
+            // Only a lock, or one slow read, stands between this admission and the homes set
+            // aside. They are decided with again: a setting that stops the action still
+            // does, and is the reason given then.
+            if !busy.is_empty() || !late.is_empty() {
                 rows.append(&mut busy);
+                rows.append(&mut late);
                 continue;
             }
             let reason = first.g("suppressionReason")?;
@@ -376,6 +380,12 @@ fn admitted(route: &Route, request: &V, held: &mut Option<V>) -> R<V> {
             continue;
         }
         locked.retain(|id| !same(id, &selected));
+        if matches!(read, Err("timeout")) && !refresh && !background && !timed_out.iter().any(|id| same(id, &selected)) {
+            timed_out.push(selected.clone());
+            late.extend(named(&rows, &selected, true)?);
+            rows = named(&rows, &selected, false)?;
+            continue;
+        }
         settled += 1;
         let account = read.ok();
         let mut valid = match &account {
@@ -1137,6 +1147,76 @@ pub mod tests {
         };
         assert_eq!(code(lab.tried(&admission, &slower)), "routing_validation_timeout");
         assert_eq!(lab.reads.borrow()[1].budget, 5000);
+    }
+
+    /// A check that ran out of its own time while the admission still has some left. The
+    /// account is checked once more, after any other that can serve, and never a third time.
+    #[test]
+    fn a_check_that_timed_out_is_made_once_more_inside_the_admission() {
+        let lab = &Lab::new();
+        lab.automate();
+        let late = |times: usize| {
+            move |id: &str, _: &Asked, budget: u64| {
+                if id == "a" && lab.reads("a") <= times {
+                    lab.spent.set(lab.spent.get() + budget as i64);
+                    return failed("timeout");
+                }
+                lab.fresh(id)
+            }
+        };
+        for operation in ["select", "exec", "connect"] {
+            let admission = lab.asks(&format!(r#""operation":"{operation}""#));
+            // Another account that can serve is used, and the slow one is not asked again.
+            assert_eq!(slot(lab.tried(&admission, &late(1))), "b");
+            assert_eq!((lab.reads("a"), lab.reads("b")), (1, 1));
+        }
+        // With no other account, the second check decides.
+        lab.accounts("disabled", vec![V::s_of("b")].into());
+        for operation in ["select", "exec", "connect"] {
+            let admission = lab.asks(&format!(r#""operation":"{operation}""#));
+            assert_eq!(slot(lab.tried(&admission, &late(1))), "a");
+            assert_eq!((lab.reads("a"), lab.reads("b"), lab.spent.get()), (2, 0, READ_BUDGET_MS as i64));
+            assert_eq!(code(lab.tried(&admission, &late(9))), "routing_unavailable");
+            assert_eq!((lab.reads("a"), lab.spent.get()), (2, 2 * READ_BUDGET_MS as i64));
+        }
+        // A second check that finds the account below its margin says so, as a first does.
+        lab.uses("a", 97);
+        let mut held = None;
+        let refused = lab.route(&late(1), |route| admitted(route, &lab.asks(r#""operation":"select""#), &mut held));
+        assert_eq!((code(refused), lab.reads("a"), held.is_some()), ("routing_unavailable".to_string(), 2, true));
+        lab.uses("a", 10);
+        // Any other failure is an answer, and work nobody waits for, or that Codex itself
+        // waits for, is not made longer.
+        let admission = lab.asks(r#""operation":"select""#);
+        for name in ["authentication_required", "process_exited", "transport_failed", "rate_limited"] {
+            assert_eq!(code(lab.tried(&admission, &|_, _, _| failed(name))), "routing_unavailable", "{name}");
+            assert_eq!(lab.reads("a"), 1, "{name}");
+        }
+        assert_eq!(code(lab.tried(&lab.asks(r#""operation":"select","intent":"rebind","previousSlot":"a""#), &late(1))), "routing_unavailable");
+        assert_eq!(lab.reads("a"), 1);
+        assert_eq!(code(lab.tried(&lab.asks(r#""operation":"refresh","previousSlot":"a","accountId":"a""#), &late(1))), "routing_refresh_failed");
+        assert_eq!(lab.reads("a"), 1);
+    }
+
+    /// One account timed out and the other's lock is held: both are asked again, and the
+    /// lock does not keep the first from its second check.
+    #[test]
+    fn a_busy_home_does_not_keep_a_late_account_from_its_second_check() {
+        let lab = &Lab::new();
+        lab.automate();
+        let read = |id: &str, _: &Asked, budget: u64| {
+            if id == "b" {
+                return failed("home_busy");
+            }
+            if lab.reads("a") == 1 {
+                lab.spent.set(lab.spent.get() + budget as i64);
+                return failed("timeout");
+            }
+            lab.fresh(id)
+        };
+        assert_eq!(slot(lab.tried(&lab.asks(r#""operation":"select""#), &read)), "a");
+        assert_eq!(lab.reads("a"), 2);
+        assert!(lab.spent.get() < SELECT_BUDGET_MS);
     }
 
     /// Nobody waits for a validation made in the background. Queueing for the lock would
