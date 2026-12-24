@@ -309,7 +309,7 @@ fn admitted(route: &Route, request: &V, held: &mut Option<V>) -> R<V> {
             if reason.in_s(&["monitor_only", "automation_paused", "switching_disabled", "selection_held", "binding_unknown"])? {
                 return fail(format!("routing_{}", reason.s()?));
             }
-            if !unread && timed_out.is_empty() {
+            if !unread {
                 *held = hold(route, &considered, &part, &policy, &meter, request).ok().flatten();
             }
             return fail("routing_unavailable");
@@ -385,9 +385,6 @@ fn admitted(route: &Route, request: &V, held: &mut Option<V>) -> R<V> {
             late.extend(named(&rows, &selected, true)?);
             rows = named(&rows, &selected, false)?;
             continue;
-        }
-        if read.is_ok() {
-            timed_out.retain(|id| !same(id, &selected));
         }
         settled += 1;
         let account = read.ok();
@@ -1167,7 +1164,7 @@ pub mod tests {
                 lab.fresh(id)
             }
         };
-        for operation in ["select", "exec"] {
+        for operation in ["select", "exec", "connect"] {
             let admission = lab.asks(&format!(r#""operation":"{operation}""#));
             // Another account that can serve is used, and the slow one is not asked again.
             assert_eq!(slot(lab.tried(&admission, &late(1))), "b");
@@ -1175,7 +1172,7 @@ pub mod tests {
         }
         // With no other account, the second check decides.
         lab.accounts("disabled", vec![V::s_of("b")].into());
-        for operation in ["select", "exec"] {
+        for operation in ["select", "exec", "connect"] {
             let admission = lab.asks(&format!(r#""operation":"{operation}""#));
             assert_eq!(slot(lab.tried(&admission, &late(1))), "a");
             assert_eq!((lab.reads("a"), lab.reads("b"), lab.spent.get()), (2, 0, READ_BUDGET_MS as i64));

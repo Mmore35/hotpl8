@@ -65,7 +65,7 @@ for an idle machine, and from how many readers a working session added.
 8. Set an account whose read timed out aside as well, but only once. When no
    eligible peer can serve, read it a second time in what is left of the 30
    seconds. A second timeout is final. Refresh and background validation do not
-   repeat a timed-out read, and no other failure is repeated by anyone.
+   repeat a timed-out read, and no failure but this one and a busy lock is repeated.
 
 Selection, eligibility, quota margins, bindings, active-work deferral, the
 account lock and what the broker returns are unchanged.
