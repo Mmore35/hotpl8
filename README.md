@@ -37,7 +37,7 @@ Other tools share some of these points; the [next section](#how-it-relates-to-ot
 
 ## How it relates to other tools
 
-HotPl8 sits between usage trackers, which report limits or token use, and account switchers, which move a login from one account to another. The descriptions below come from each project's own README as of November 2026 and may have changed since.
+Three kinds of tool overlap here. Usage trackers report limits or token use. Account switchers move a login from one account to another, and HotPl8 is one of these. Local proxies sit between the agent and the provider and can change account in the middle of a session. The descriptions below come from each project's own README and documentation as of December 2026 and may have changed since.
 
 | Project | What it is | How HotPl8 relates |
 |---|---|---|
@@ -46,10 +46,12 @@ HotPl8 sits between usage trackers, which report limits or token use, and accoun
 | [Claude Code Usage Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor) | Terminal monitor for Claude Code usage, combining local estimates with official limit data | Claude only and no switching; HotPl8 pools several accounts and covers Codex |
 | [ccstatusline](https://github.com/sirmalloc/ccstatusline) | Configurable Claude Code statusline with 5h and weekly usage widgets | Shows the current session inside Claude Code; HotPl8 is a separate dashboard across accounts |
 | [CodexBar](https://github.com/steipete/CodexBar) | macOS menu bar app, with a Linux app, showing limits for Codex, Claude and many other providers | Covers more providers; HotPl8 is a terminal dashboard that also chooses and switches accounts, and runs on Windows |
-| [ccswap](https://github.com/errhythm/ccswap) | Account switcher for Claude Code, Codex and Antigravity with best-account choice, auto-switching and optional warming | Closest in scope. HotPl8's emphasis is plan-weighted totals, reserve and critical-mode policy, automatic continue, the agent API and T3 Code integration |
-| [codex-switcher](https://github.com/Lampese/codex-switcher) | Codex desktop app with account switching, warm-up and recovery of quota-stopped chats | Codex only; HotPl8 covers Claude Code too, from the terminal |
+| [ccswap](https://github.com/errhythm/ccswap) | Account switcher for Claude Code, Codex, Antigravity and OpenCode with best-account choice, auto-switching, standby accounts, optional warming, notifications and a macOS menu bar app; also runs on Linux | Closest in scope, and covers more providers. HotPl8's emphasis is plan-weighted totals, critical-mode policy, automatic continue and running Codex conversations in T3 Code on the chosen account |
+| [clauth](https://github.com/uwuclxdy/clauth) | Terminal switcher and usage monitor for Claude Code with a fallback chain, a headless mode, an MCP plugin that can hand a prompt to another account, and a separate Codex chain; also runs on Linux | Follows a chain you order. HotPl8 ranks Claude and Codex accounts with one policy, weights totals by plan and continues stopped conversations |
+| [codex-switcher](https://github.com/Lampese/codex-switcher) | Desktop app for switching Codex accounts, with warm-up and recovery of quota-stopped chats; Claude Desktop and Claude Code accounts are in beta | A desktop app, where HotPl8 works from the terminal and in the background. Its chat recovery covers Codex; HotPl8 continues Claude Code conversations too |
+| [TeamClaude](https://github.com/KarpelesLab/teamclaude) | Local proxy that pools Claude accounts, and Codex accounts experimentally, resends a request on another account when one reaches its limit, and weights pool totals by plan | Changes account inside a running session, which HotPl8 cannot do. HotPl8 runs no proxy: requests go straight from the native tool to the provider, and a stopped conversation continues afterwards |
 
-If you only need to see one Claude account's usage, a statusline or a single-provider monitor is simpler. HotPl8 is meant for several subscriptions that should be used in a planned order.
+If you only need to see one Claude account's usage, a statusline or a single-provider monitor is simpler. If a session must never stop at a limit, a proxy fits better; check your provider's terms on routing subscription traffic first. HotPl8 is meant for several subscriptions that should be used in a planned order.
 
 ## Supported platforms and requirements
 
