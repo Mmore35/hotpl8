@@ -50,7 +50,7 @@ pub fn assert_policy(policy: &V) -> R<()> {
     let version = policy.g("schemaVersion")?;
     if version.eq_i(3)? && version.is_number() {
         let allowed =
-            ["schemaVersion", "mode", "providers", "switchEnabled", "warm", "probeEnabled", "automation", "historyEnabled", "notificationsEnabled", "display"];
+            ["schemaVersion", "mode", "providers", "switchEnabled", "warm", "probeEnabled", "automation", "historyEnabled", "notificationsEnabled", "unusedQuotaAlert", "notifyCommand", "display"];
         for (name, _) in policy.props()? {
             if !allowed.contains(&&*name) {
                 return fail("Invalid version 3 policy field.");
@@ -73,7 +73,7 @@ pub fn assert_policy(policy: &V) -> R<()> {
             if driver.g("provider")?.eq_s("claude")? {
                 for key in [
                     "schemaVersion", "mode", "switchEnabled", "warm", "probeEnabled", "automation", "historyEnabled", "notificationsEnabled",
-                    "display", "providers", "codex",
+                    "unusedQuotaAlert", "notifyCommand", "display", "providers", "codex",
                 ] {
                     if part.has(key)? {
                         return fail("Provider policy contains a global or foreign setting.");
@@ -105,7 +105,7 @@ pub fn assert_policy(policy: &V) -> R<()> {
     if !version.is_null() && (!version.is_number() || !version.is_in_list(&versioned)?) {
         return fail("Invalid policy: unsupported schemaVersion.");
     }
-    let v2_fields = ["automation", "disabled", "claudeModels", "historyEnabled", "notificationsEnabled", "capacity", "critical", "display"];
+    let v2_fields = ["automation", "disabled", "claudeModels", "historyEnabled", "notificationsEnabled", "unusedQuotaAlert", "notifyCommand", "capacity", "critical", "display"];
     if version.ne(&V::I32(2))? {
         for (name, _) in policy.props()? {
             if V::s_of(&name).in_s(&v2_fields)? {
@@ -302,7 +302,36 @@ pub(crate) fn assert_automation_policy(policy: &V) -> R<()> {
             return fail(format!("{key} must be Boolean."));
         }
     }
-    Ok(())
+    assert_alert_policy(policy)
+}
+
+/// The weekly quota alert and the notify command. The command is the user's own, for their
+/// own shell: only that it is one line of a sane length is asked of it.
+fn assert_alert_policy(policy: &V) -> R<()> {
+    let unused = policy.g("unusedQuotaAlert")?;
+    if !unused.is_null() {
+        if !unused.is_obj() {
+            return fail("unusedQuotaAlert must be an object.");
+        }
+        fields_within(&unused, &["enabled", "hours", "percent"], "Unknown unusedQuotaAlert setting.")?;
+        if !unused.g("enabled")?.is_bool() {
+            return fail("unusedQuotaAlert.enabled must be Boolean.");
+        }
+        for (name, high) in [("hours", 72), ("percent", 100)] {
+            let value = unused.g(name)?;
+            if outside(&value, 1, high)? || (!value.is_null() && fraction(&value)?) {
+                return fail(format!("unusedQuotaAlert.{name} must be a whole number from 1 to {high}."));
+            }
+        }
+    }
+    let command = policy.g("notifyCommand")?;
+    if command.is_null() {
+        return Ok(());
+    }
+    match command.as_str() {
+        Some(text) if !blank(text)? && length(text) <= 2000 && !has_control(text) => Ok(()),
+        _ => fail("notifyCommand must be one line of 1 to 2000 characters."),
+    }
 }
 
 /// Assert-CodexPolicy
@@ -617,6 +646,48 @@ mod tests {
             assert_eq!(home_path(&format!(r"{above}\NOSUCH~1\home")).ok().unwrap(), format!(r"{lab}\a long directory name\NOSUCH~1\home"));
         }
         std::fs::remove_dir_all(&lab).unwrap();
+    }
+
+    #[test]
+    fn an_alert_setting_is_whole_or_the_policy_is_refused() {
+        set_core(false);
+        crate::display::packaged_data(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+        let refused = |version: i32, more: &str| {
+            let part = if version == 3 { r#""providers":{"claude":{"prefer":[1]}}"# } else { r#""prefer":[1]"# };
+            let policy = crate::json::parse(&format!(r#"{{"schemaVersion":{version},"mode":"monitor",{part},{more}}}"#), "policy").ok().unwrap();
+            assert_policy(&policy).err().map(|stop| stop.message())
+        };
+        let long = |count: usize| format!(r#""notifyCommand":"{}""#, "x".repeat(count));
+        for version in [2, 3] {
+            for fine in [r#""unusedQuotaAlert":{"enabled":true}"#, r#""unusedQuotaAlert":{"enabled":false,"hours":72,"percent":1}"#, r#""notifyCommand":"tell \"a b\" %X% | more""#, &long(2000)] {
+                assert_eq!(refused(version, fine), None, "{version} {fine}");
+            }
+            for wrong in [
+                r#""unusedQuotaAlert":true"#,
+                r#""unusedQuotaAlert":{}"#,
+                r#""unusedQuotaAlert":{"enabled":1}"#,
+                r#""unusedQuotaAlert":{"enabled":true,"days":1}"#,
+                r#""unusedQuotaAlert":{"enabled":true,"hours":0}"#,
+                r#""unusedQuotaAlert":{"enabled":true,"hours":73}"#,
+                r#""unusedQuotaAlert":{"enabled":true,"hours":1.5}"#,
+                r#""unusedQuotaAlert":{"enabled":true,"percent":101}"#,
+                r#""unusedQuotaAlert":{"enabled":true,"percent":"40"}"#,
+                r#""notifyCommand":"""#,
+                r#""notifyCommand":"  ""#,
+                r#""notifyCommand":7"#,
+                r#""notifyCommand":["tell"]"#,
+                r#""notifyCommand":"one\ntwo""#,
+                &long(2001),
+            ] {
+                assert!(refused(version, wrong).is_some(), "{version} {wrong}");
+            }
+        }
+        // Version 1 has neither, and in version 3 neither belongs to one provider.
+        for setting in [r#""unusedQuotaAlert":{"enabled":true}"#, r#""notifyCommand":"tell""#] {
+            assert!(refused(1, setting).is_some(), "{setting}");
+            let policy = crate::json::parse(&format!(r#"{{"schemaVersion":3,"mode":"monitor","providers":{{"claude":{{"prefer":[1],{setting}}}}}}}"#), "policy").ok().unwrap();
+            assert!(assert_policy(&policy).is_err(), "{setting}");
+        }
     }
 
     #[test]

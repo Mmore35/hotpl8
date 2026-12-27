@@ -344,6 +344,38 @@
     "notificationsEnabled": {
       "type": "boolean"
     },
+    "unusedQuotaAlert": {
+      "description": "Warn when a weekly window resets soon with much of it unused. Needs notificationsEnabled.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 72,
+          "default": 6
+        },
+        "percent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 40
+        }
+      }
+    },
+    "notifyCommand": {
+      "description": "Your own command line, run once for each new alert. Needs notificationsEnabled.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$"
+    },
     "automation": {
       "type": "object",
       "additionalProperties": false,
@@ -539,6 +571,16 @@
             {
               "required": [
                 "notificationsEnabled"
+              ]
+            },
+            {
+              "required": [
+                "unusedQuotaAlert"
+              ]
+            },
+            {
+              "required": [
+                "notifyCommand"
               ]
             },
             {

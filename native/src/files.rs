@@ -142,7 +142,7 @@ fn alone(path: &Path, create: bool) -> Result<Lock, Unlocked> {
 
 /// The state files an event may name. Nothing else about a failure is written down: not
 /// its text, not a path, not what a native program printed.
-const NAMED: [&str; 11] = [
+const NAMED: [&str; 12] = [
     "status.json",
     "status.js",
     "status.txt",
@@ -153,6 +153,7 @@ const NAMED: [&str; 11] = [
     "activity.json",
     "codex-state.json",
     "critical-claude.json",
+    "notify-state.json",
     "policy.json",
 ];
 

@@ -60,6 +60,7 @@ attempt-budget.json
 automation-pause.json
 usage-history.json
 notification-state.json
+notify-state.json
 update-state.json
 policy.previous.json
 

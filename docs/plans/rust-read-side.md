@@ -343,7 +343,7 @@ The provider bar is compute usable right now, pooled across accounts. Sizes are 
 |---|---|---|
 | The title, the lines of the window and the announcements for the same files at the same instant | Preserve | Compared with PowerShell's tray model before it was deleted; `tests/parity/expected-tray.txt` holds them now |
 | An announcement is made only when the policy asks for it and inside the schedule's work hours | Preserve | |
-| Which announcements were already made, the icon, the menu and the five-second timer | Preserve | Still `src/tray.ps1`, and nowhere else |
+| Which announcements the tray already made, the icon, the menu and the five-second timer | Preserve | Still `src/tray.ps1`. The notify command keeps [a record of its own](#the-notify-command) |
 | `hotpl8 tray` opens the window; `hotpl8 tray -Once` prints the view and opens nothing | Preserve | The front door leaves `tray` to PowerShell; `tray -Once` is handed to the reader |
 | `tray -Once` prints `providerOverview`, `title`, `details` and `alerts` | Preserve | And one member more; see below |
 
@@ -362,6 +362,36 @@ The provider bar is compute usable right now, pooled across accounts. Sizes are 
 | `Claude: <reason>; policy <policy>` is shown for Claude's decision | PowerShell's tray left out lines by how they began, to drop the overview it showed separately, and Claude's decision line went with them. The program asks for the explanation without its overview, so nothing is filtered |
 | No line for an account, a decision or a reserve that is not there, in the tray and in `explain` | PowerShell printed `Codex  []: NO OBSERVATION` without a Codex account, `Codex : next launch none; policy` and `  : ; reserve=` without a decision, and announced `codex//no-eligible` with nothing wrong. These four were found by reading the first expected files |
 | `Show-Hotpl8Tray` has no `-Once`, and `src/notifications.ps1` and `src/forecast.ps1` are gone | For a script that loaded them |
+
+## Contract: an alert away from the tray
+
+New behavior, off until a policy asks for it. It has no PowerShell original. Which alerts there are is one set of rules in `native/src/tray.rs`; the tray and the notify command are two ways to deliver them.
+
+### Weekly quota about to go unused
+
+| Behavior | Notes |
+|---|---|
+| Asked for with `unusedQuotaAlert: {"enabled": true}`, beside `notificationsEnabled: true` | `hours` (1 to 72, 6 unless set) is how near the reset must be, `percent` (1 to 100, 40 unless set) how much must be left. Schema version 2 or 3; a setting shared by every provider. `policy.example.json` leaves both settings out: it becomes a new user's policy, and an older release would refuse it |
+| An account is named when its weekly window resets within `hours` and at least `percent` of it is unused | For Claude the account's own weekly window, not a model's. For Codex the weekly window of the policy's `defaultMeter`, and only with a confirmed anchor: a window nobody started has nothing to lose |
+| Only a reading that is fresh by the rule every other decision uses counts, and a disabled account is not named | No provider is asked for anything more, and no account choice changes |
+| It is announced once per account and weekly reset | The alert carries `until`, an hour past the reset. An announcement with a time still to come is remembered until then, whether or not the alert is still there: a reading that goes stale and comes back, a restart, and a reset time that moves by seconds do not repeat it. The next week's does |
+
+### The notify command
+
+| Behavior | Notes |
+|---|---|
+| `notifyCommand` in `policy.json` is one line for the system's shell: `cmd.exe` on Windows, `/bin/sh` on a Mac | 1 to 2,000 characters, no control characters. It needs `notificationsEnabled: true` and keeps to the schedule's work hours, as the tray does |
+| The collector runs it, once for each new alert, after the snapshot is stored | It needs no tray and works on a Mac. An observe-only wake (`hotpl8 refresh`, an observed run) neither runs it nor touches its record |
+| It gets the alert as one line of JSON on its input and as environment variables | `schemaVersion`, `event`, `provider`, `slot`, `title`, `message`, `at`; `HOTPL8_EVENT`, `HOTPL8_PROVIDER`, `HOTPL8_SLOT`, `HOTPL8_TITLE`, `HOTPL8_MESSAGE`, where `none` stands for a `null`: `cmd.exe` leaves an empty variable's name in the line. An account is its slot: never a label, an address or a token. On Windows the variables hold a space for each of `& \| < > ^ "`, which `cmd.exe` would act on |
+| An alert is new when it was not there at the last look. One that went away and came back is told again at most once an hour | The record is `notify-state.json`, the collector's own: the tray keeps `notification-state.json`, so neither silences the other |
+| The record is written before the command starts | A wake that is ended in the middle loses that one alert and never repeats it every minute |
+| 30 seconds each, then the command and what it started are ended. No further command starts once 10 seconds have gone; what is left is told by the next wake | A wake has 225 seconds and holds `tick.lock` meanwhile, and `hotpl8 pause` and a policy edit fail at once on a held lock |
+| A command that cannot start, overstays or ends with another status than 0 is `notify_failed` in `events.jsonl`, with the kind of alert and the status | Not what it printed, and not the command. It is not tried again, and it never fails the collection or stops a switch |
+| Changing the command, or turning it or the notifications off, starts the record over | So a corrected command is told what is wrong now |
+| No HotPl8 command, agent operation or MCP tool sets, changes or shows it | It runs as the user, so only an edit of `policy.json` does. Pinned in `native/src/agent.rs` |
+| A collector that has stopped cannot say so | The tray can. A wake that runs again after a stall reports what it finds then |
+
+HotPl8 contacts nobody itself. A release before these settings refuses a policy that holds either one, so both must be taken out before going back to one.
 
 ## Contract: the dashboard
 

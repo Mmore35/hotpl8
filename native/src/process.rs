@@ -2,7 +2,7 @@
 //! an amount of output, and never left running behind the collector.
 
 use crate::ps::*;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -51,8 +51,8 @@ fn command(executable: &str, arguments: &[&str]) -> R<Command> {
 }
 
 /// Stop-Hotpl8Process: a program still running is given a moment, then ended with every
-/// program it started.
-pub(crate) fn stop(child: &mut Child) {
+/// program it started. On Windows that takes a program of its own, waited for up to `patience`.
+pub(crate) fn stop(child: &mut Child, patience: Duration) {
     if matches!(child.try_wait(), Ok(Some(_))) {
         return;
     }
@@ -74,8 +74,10 @@ pub(crate) fn stop(child: &mut Child) {
             .stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
+        // It takes a second or two, and up to four on a busy machine. Ending the program below
+        // before it is done would leave what the program started running.
         if let Ok(mut killer) = killer {
-            let deadline = Instant::now() + Duration::from_millis(1000);
+            let deadline = Instant::now() + patience;
             while Instant::now() < deadline && !matches!(killer.try_wait(), Ok(Some(_))) {
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -97,11 +99,15 @@ pub(crate) fn stop(child: &mut Child) {
 #[cfg(windows)]
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Ends the program when the collector stops waiting for it, however it stops.
-pub(crate) struct Running(pub(crate) Child);
+/// Long enough for everything a program started to be ended on a busy machine.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// Ends the program when the collector stops waiting for it, however it stops, giving the
+/// end the time named.
+pub(crate) struct Running(pub(crate) Child, pub(crate) Duration);
 impl Drop for Running {
     fn drop(&mut self) {
-        stop(&mut self.0);
+        stop(&mut self.0, self.1);
     }
 }
 
@@ -122,7 +128,7 @@ pub fn run(executable: &str, arguments: &[&str], timeout_ms: u64) -> R<Finished>
         command.process_group(0);
     }
     let Ok(child) = command.spawn() else { return fail("process_start_failed") };
-    let mut running = Running(child);
+    let mut running = Running(child, PATIENCE);
     let (sender, receiver) = mpsc::channel::<(bool, Vec<u8>)>();
     let pump = |stream: Option<Box<dyn Read + Send>>, kept: bool| {
         let (Some(mut stream), sender) = (stream, sender.clone()) else { return };
@@ -162,20 +168,66 @@ pub fn run(executable: &str, arguments: &[&str], timeout_ms: u64) -> R<Finished>
         }
         if ended >= 2 {
             if let Ok(Some(status)) = running.0.try_wait() {
-                #[cfg(unix)]
-                let code = {
-                    use std::os::unix::process::ExitStatusExt;
-                    status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
-                };
-                #[cfg(not(unix))]
-                let code = status.code().unwrap_or(-1);
                 // A byte-order mark is not part of what the program said.
                 let said = output.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&output);
-                return Ok(Finished { exit_code: code, output: String::from_utf8_lossy(said).into_owned() });
+                return Ok(Finished { exit_code: exit_code(status), output: String::from_utf8_lossy(said).into_owned() });
             }
             std::thread::sleep(Duration::from_millis(5));
         }
     }
+}
+
+/// Runs the user's own command line in their shell, with `input` to read, and answers its
+/// exit status. What it prints goes nowhere. One that overstays is ended with every program
+/// it started.
+pub fn hand_over(line: &str, input: &str, variables: &[(&str, String)], directory: &std::path::Path, limit: Duration) -> R<i32> {
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        let root = std::env::var_os("SystemRoot").unwrap_or_default();
+        let mut command = Command::new(std::path::Path::new(&root).join("System32").join("cmd.exe"));
+        command.raw_arg(format!("/d /s /c \"{line}\"")).creation_flags(CREATE_NO_WINDOW);
+        command
+    };
+    #[cfg(unix)]
+    let mut command = {
+        use std::os::unix::process::CommandExt;
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", line]).process_group(0);
+        command
+    };
+    command.envs(variables.iter().map(|(name, value)| (name, value))).current_dir(directory);
+    command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    let started = Instant::now();
+    let Ok(child) = command.spawn() else { return fail("process_start_failed") };
+    let mut running = Running(child, PATIENCE);
+    if let Some(mut stdin) = running.0.stdin.take() {
+        let input = input.to_string();
+        // A command that never reads must not hold this up; one that ends first is no failure.
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(input.as_bytes());
+        });
+    }
+    loop {
+        if let Ok(Some(status)) = running.0.try_wait() {
+            return Ok(exit_code(status));
+        }
+        if started.elapsed() > limit {
+            return fail("process_timeout");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The status a shell would give: a program a signal ended has 128 and the signal.
+fn exit_code(status: std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+    }
+    #[cfg(not(unix))]
+    status.code().unwrap_or(-1)
 }
 
 #[cfg(test)]
@@ -233,6 +285,43 @@ mod tests {
         for (executable, arguments) in [("a.cmd", vec!["switch", "x"]), ("a&b.cmd", vec!["list", "--json"]), ("a.BAT", vec!["remove", "1"])] {
             let stop = command(executable, &arguments).err().unwrap();
             assert_eq!(stop.said(), Some("unsupported_batch_arguments"));
+        }
+    }
+
+    #[test]
+    fn a_command_that_overstays_is_ended_and_one_that_reads_nothing_is_not_waited_for() {
+        let directory = scratch("hand-over");
+        let started = Instant::now();
+        let line = if cfg!(windows) { "ping -n 30 127.0.0.1 >nul" } else { "sleep 30; true" };
+        let stop = hand_over(line, "x\n", &[], &directory, Duration::from_millis(400)).err().unwrap();
+        assert_eq!(stop.said(), Some("process_timeout"));
+        // More than a pipe holds, to a command that ends without reading it.
+        assert_eq!(hand_over("exit 5", &"x".repeat(1_000_000), &[], &directory, Duration::from_secs(20)).ok().unwrap(), 5);
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let missing = hand_over("exit 0", "", &[], &directory.join("none"), Duration::from_secs(20)).err().unwrap();
+        assert_eq!(missing.said(), Some("process_start_failed"));
+    }
+
+    /// What an overstaying command started is ended with it, two programs down.
+    #[test]
+    fn nothing_a_command_started_outlives_its_limit() {
+        let directory = scratch("hand-over-tree");
+        let line = if cfg!(windows) { "cmd /c \"ping -n 60 127.0.0.1 >nul\" & rem" } else { "sh -c 'echo $$ > child; sleep 60; true'; true" };
+        let stop = hand_over(line, "", &[], &directory, Duration::from_millis(1500)).err().unwrap();
+        assert_eq!(stop.said(), Some("process_timeout"));
+        assert!(cfg!(windows) || std::fs::read(directory.join("child")).is_ok_and(|id| !id.is_empty()), "the command never started its program");
+        // Windows removes no directory a program still runs in; a Mac is asked for the child.
+        let gone = || {
+            if cfg!(windows) {
+                std::fs::remove_dir_all(&directory).is_ok()
+            } else {
+                hand_over("! kill -0 $(cat child) 2>/dev/null", "", &[], &directory, Duration::from_secs(20)).ok() == Some(0)
+            }
+        };
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !gone() {
+            assert!(Instant::now() < deadline, "a program the command started still runs");
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 

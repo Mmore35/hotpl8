@@ -121,7 +121,7 @@ Add `-AllowAgentPause` to `args` only when that client should acquire/release au
 
 The server implements MCP 2025-11-25 and 2025-06-18 initialization, `notifications/initialized`, `ping`, `tools/list` and `tools/call`. A client must finish initialization before `tools/list` or `tools/call`; `ping` works at any time. An unrecognized protocol version is answered with 2025-11-25. Responses carry the v1 envelope in `structuredContent` and matching JSON text; failures set `isError`. Invalid JSON-RPC requests use protocol errors. Notifications have no response. Lines are bounded to 64 KiB, UTF-8 and newline-delimited; an oversized or non-UTF-8 line gets a `-32700` parse error, malformed lines are rejected independently, and EOF closes the process. No HTTP listener, resources, prompts, tasks or subscriptions are advertised.
 
-The interface does not expose native credentials, arbitrary shell execution, provider prompts, account-policy writes, refresh, job launch or event subscriptions. Use the existing deliberate commands for those supported operations. [Architecture](architecture.md), [operations](operations.md), [privacy](../PRIVACY.md).
+The interface does not expose native credentials, arbitrary shell execution, the user's `notifyCommand` (neither shown nor settable), provider prompts, account-policy writes, refresh, job launch or event subscriptions. Use the existing deliberate commands for those supported operations. [Architecture](architecture.md), [operations](operations.md), [privacy](../PRIVACY.md).
 
 ## Registered provider compatibility
 

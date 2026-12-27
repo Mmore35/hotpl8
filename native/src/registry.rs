@@ -459,7 +459,7 @@ pub fn provider_view(snapshot: &V, policy: &V, provider: &str, carried: &[&str])
     if policy.g("schemaVersion")?.eq_i(3)? {
         native_policy.add_member("schemaVersion", V::I32(2), true)?;
     }
-    for key in ["historyEnabled", "notificationsEnabled", "display"] {
+    for key in ["historyEnabled", "notificationsEnabled", "unusedQuotaAlert", "display"] {
         if policy.has(key)? {
             native_policy.add_member(key, copy(&policy.g(key)?)?, true)?;
         }

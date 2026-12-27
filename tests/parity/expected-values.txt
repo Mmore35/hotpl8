@@ -135,10 +135,13 @@ stored decisions | answer 7398acdcff3e1e68 | answer cba839a56f35dd8d | answer 16
 stored decisions for another provider | answer 9df529ddd958f0ec | answer e7f31337a3bb441b | answer 1d6092ac228073ec | answer f76735ed906de046
 announcements | answer 0237a005032dd20f | answer fc882de8cb87e865 | answer 9541a8d14e0baaff | answer 6cd3120282914e58
 announcements outside working days | answer 0237a005032dd20f | answer fc882de8cb87e865 | answer 9541a8d14e0baaff | answer 6cd3120282914e58
+announcements of a week going unused | answer 1529190465400e13 | answer 05d583d5fb5c0732 | answer 1d6092ac228073ec | answer f76735ed906de046
 announcements with nothing wrong | answer 78c05a9e53e96646 | answer a364a41008025f4f | answer 1d6092ac228073ec | answer f76735ed906de046
 announcements with Claude only | answer 3a6d528063bc2e23 | answer ff947b1046c57fcc | answer b33a892b877c1611 | answer a559e5530d490505
 no policy | ruled ae91860a59556749 | ruled ae91860a59556749 | ruled ae91860a59556749 | ruled ae91860a59556749
 policy with an unknown field | ruled 8a428cac4c82bec5 | ruled 8a428cac4c82bec5 | ruled 8a428cac4c82bec5 | ruled 8a428cac4c82bec5
+policy with an unused quota alert out of range | ruled 3fc337fcafb3860d | ruled 3fc337fcafb3860d | ruled 3fc337fcafb3860d | ruled 3fc337fcafb3860d
+policy with a blank notify command | ruled 3726862ad688df31 | ruled 3726862ad688df31 | ruled 3726862ad688df31 | ruled 3726862ad688df31
 policy with an unknown mode | ruled 22e5c61130c5dfbb | ruled 22e5c61130c5dfbb | ruled 22e5c61130c5dfbb | ruled 22e5c61130c5dfbb
 policy with a margin out of range | ruled 90540269d449c8b8 | ruled 90540269d449c8b8 | ruled 90540269d449c8b8 | ruled 90540269d449c8b8
 policy with a repeated account | ruled 7ba9047571d327d5 | ruled 7ba9047571d327d5 | ruled 7ba9047571d327d5 | ruled 7ba9047571d327d5

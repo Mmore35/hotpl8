@@ -50,6 +50,7 @@ At every step of the timeline each side draws these surfaces, its 14 health capt
 
 The fixture's policy has notifications off, so `tray` lists no `alerts`. A check on a tray
 alert needs the patch `{ "file": "policy", "path": "notificationsEnabled", "value": true }`.
+A wake of an observed run only looks, so it never runs a `notifyCommand`.
 
 A surface that does not answer, answers nothing, or ends with a status other than 0 is a
 problem, and any problem is a FAIL. So a PR that breaks a surface it did not mean to touch

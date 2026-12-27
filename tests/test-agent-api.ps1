@@ -83,6 +83,23 @@ try{
             Assert ($r.apiVersion -eq 1 -and $null -eq $r.error -and $r.computedAt)
         }
     }
+    Check 'no agent operation shows the notify command or takes one' {
+        $path=Join-Path $dir 'policy.json';$kept=[IO.File]::ReadAllText($path)
+        try{
+            $p=$kept|ConvertFrom-Json
+            $p|Add-Member -Force NoteProperty notificationsEnabled $true
+            $p|Add-Member -Force NoteProperty notifyCommand 'SECRET-COMMAND'
+            Write-Hotpl8Text $path ($p|ConvertTo-Json -Depth 24)
+            $set=[IO.File]::ReadAllText($path)
+            foreach($op in @('status','explain','capabilities','doctor','accounts')){
+                $r=Request $op;Assert $r.ok ($op+': '+($r|ConvertTo-Json -Depth 5))
+                Assert (($r|ConvertTo-Json -Depth 24) -notmatch 'SECRET-COMMAND|notifyCommand') $op
+                Assert (-not (Request $op @{notifyCommand='other'}).ok) ($op+' took a notify command')
+            }
+            foreach($op in @('policy','config','set','notify')){Assert (-not (Request $op @{notifyCommand='other'}).ok) $op}
+            Assert ([IO.File]::ReadAllText($path) -ceq $set)
+        }finally{Write-Hotpl8Text $path $kept}
+    }
     Check 'all read operations preserve directory bytes and never invoke native processes' {
         function Invoke-Hotpl8Process {throw 'Native process called'}
         function Read-CodexQuota {throw 'Native quota called'}

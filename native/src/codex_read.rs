@@ -508,7 +508,8 @@ fn with_home<T>(home: &str, program: &Result<PathBuf, &'static str>, timeout_ms:
     let Ok(_lock) = files::lock(&lock_path(&full_home)) else { return Err("home_busy") };
     let program = program.as_ref().map_err(|name| *name)?;
     let Ok(child) = command(program, home, directory).spawn() else { return Err("transport_failed") };
-    let mut running = Running(child);
+    // The bridge to T3 gives a refresh two seconds past its read, so the end is kept short.
+    let mut running = Running(child, Duration::from_secs(1));
     let (Some(input), Some(output)) = (running.0.stdin.take(), running.0.stdout.take()) else { return Err("transport_failed") };
     let (sender, heard) = mpsc::sync_channel(8);
     std::thread::spawn(move || lines(output, |line| sender.send(line).is_ok()));

@@ -27,7 +27,7 @@ Examples in [examples/](../examples/README.md) show provider combinations using 
 
 Existing policies without schemaVersion preserve their legacy switching and probing defaults. Migrate deliberately by adding schemaVersion 2, mode automate, and explicit action booleans matching your intended behavior, or choose monitor to disable all actions. New installers never replace an existing policy. Automatic continue is on for every policy that is not in monitor mode; `hotpl8 continue -Operation disable` turns it off, and for a policy without schemaVersion first writes its current behavior down as version 2.
 
-See [account operations](operations.md) for version-2 schedules, persistent pause, attempt budgets, disabled accounts, scoped eligibility, history, notifications and selection replay. Account commands preserve action choices during migration and save a policy backup.
+See [account operations](operations.md) for version-2 schedules, persistent pause, attempt budgets, disabled accounts, scoped eligibility, history, notifications, [the unused-week alert](operations.md#a-week-about-to-go-unused), [your own notify command](operations.md#alerts-away-from-the-pc) and selection replay. Account commands preserve action choices during migration and save a policy backup.
 
 Capacity profiles, critical-mode thresholds and display motion/color preferences are additive version-2 settings. See [capacity configuration](capacity.md) for units, examples and fallback behavior. Existing selection `weights` continue to control warming distribution; they are not capacity estimates.
 
@@ -35,7 +35,8 @@ Capacity profiles, critical-mode thresholds and display motion/color preferences
 
 Version 3 moves native provider policy parts into a `providers` map. The keys must
 match definitions shipped in `data/providers/`. Mode, action flags, automation
-schedule, pause/leases, history, notifications and display remain shared controls.
+schedule, pause/leases, history, notifications (with `unusedQuotaAlert` and
+`notifyCommand`) and display remain shared controls.
 Do not mix the map with legacy root Claude fields or `codex`. For example:
 
 ```json
