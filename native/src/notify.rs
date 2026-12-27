@@ -33,6 +33,10 @@ pub type Send<'a> = &'a dyn Fn(&str, &V) -> R<i32>;
 /// the command starts: a wake that is ended in the middle loses one alert, and never repeats
 /// it every minute.
 pub fn deliver(directory: &Path, policy: &V, now: Dto, send: Send) -> R<()> {
+    deliver_within(directory, policy, now, send, ANOTHER)
+}
+
+fn deliver_within(directory: &Path, policy: &V, now: Dto, send: Send, another: Duration) -> R<()> {
     let path = directory.join(RECORD);
     let command = policy.g("notifyCommand")?;
     let (Some(command), true) = (command.as_str(), policy.g("notificationsEnabled")?.is_true()?) else {
@@ -75,7 +79,7 @@ pub fn deliver(directory: &Path, policy: &V, now: Dto, send: Send) -> R<()> {
     let mut told = false;
     for alert in due {
         // What is left is in no record, so the next wake tells it.
-        if started.elapsed() >= ANOTHER {
+        if started.elapsed() >= another {
             break;
         }
         let entry = obj! {"sentAt" => now.o(), "standing" => true};
@@ -297,6 +301,25 @@ mod tests {
         assert!(lab.events().contains(r#""detail":"sign-in-needed: process_timeout""#), "{}", lab.events());
         assert!(!lab.events().contains("secret-word"));
         assert!(!std::fs::read_to_string(lab.directory.join(RECORD)).unwrap().contains("secret-word"));
+    }
+
+    #[test]
+    fn a_slow_command_leaves_the_next_alert_to_the_next_wake() {
+        let lab = Lab::new("notify-slow");
+        lab.see(0, &format!("{LOST},{}", LOST.replace(r#""slot":1"#, r#""slot":2"#)));
+        let wake = |another: Duration| {
+            let told = RefCell::new(Vec::new());
+            let send = |_: &str, payload: &V| -> R<i32> {
+                told.borrow_mut().push(payload.g("slot")?.s()?);
+                Ok(0)
+            };
+            deliver_within(&lab.directory, &policy(TELL), Lab::at(0), &send, another).ok().unwrap();
+            told.into_inner()
+        };
+        // No time at all: not even one, and nothing is taken for told.
+        assert!(wake(Duration::ZERO).is_empty());
+        assert_eq!(wake(ANOTHER), ["1", "2"]);
+        assert!(wake(ANOTHER).is_empty());
     }
 
     /// Without a record that can be written an alert would be told every minute.

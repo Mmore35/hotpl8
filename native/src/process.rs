@@ -74,8 +74,10 @@ pub(crate) fn stop(child: &mut Child) {
             .stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
+        // It takes a second or two, and up to four on a busy machine. Ending the program below
+        // before it is done would leave what the program started running.
         if let Ok(mut killer) = killer {
-            let deadline = Instant::now() + Duration::from_millis(1000);
+            let deadline = Instant::now() + Duration::from_secs(10);
             while Instant::now() < deadline && !matches!(killer.try_wait(), Ok(Some(_))) {
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -292,17 +294,30 @@ mod tests {
         // More than a pipe holds, to a command that ends without reading it.
         assert_eq!(hand_over("exit 5", &"x".repeat(1_000_000), &[], &directory, Duration::from_secs(20)).ok().unwrap(), 5);
         assert!(started.elapsed() < Duration::from_secs(10));
-        // What it started is ended with it: this child would write a file a second later, and
-        // does when there is time for it.
-        let late = directory.join("late.txt");
-        let line = if cfg!(windows) { "cmd /c \"ping -n 3 127.0.0.1 >nul & echo late> late.txt\" & rem" } else { "sh -c 'sleep 2; echo late > late.txt'; true" };
-        assert_eq!(hand_over(line, "", &[], &directory, Duration::from_secs(20)).ok().unwrap(), 0);
-        std::fs::remove_file(&late).unwrap();
-        assert!(hand_over(line, "", &[], &directory, Duration::from_millis(500)).is_err());
-        std::thread::sleep(Duration::from_secs(4));
-        assert!(!late.exists());
         let missing = hand_over("exit 0", "", &[], &directory.join("none"), Duration::from_secs(20)).err().unwrap();
         assert_eq!(missing.said(), Some("process_start_failed"));
+    }
+
+    /// What an overstaying command started is ended with it, two programs down.
+    #[test]
+    fn nothing_a_command_started_outlives_its_limit() {
+        let directory = scratch("hand-over-tree");
+        let line = if cfg!(windows) { "cmd /c \"ping -n 60 127.0.0.1 >nul\" & rem" } else { "sh -c 'echo $$ > child; sleep 60; true'; true" };
+        let stop = hand_over(line, "", &[], &directory, Duration::from_millis(1500)).err().unwrap();
+        assert_eq!(stop.said(), Some("process_timeout"));
+        // Windows removes no directory a program still runs in; a Mac is asked for the child.
+        let gone = || {
+            if cfg!(windows) {
+                std::fs::remove_dir_all(&directory).is_ok()
+            } else {
+                hand_over("test -s child || exit 0; ! kill -0 $(cat child) 2>/dev/null", "", &[], &directory, Duration::from_secs(20)).ok() == Some(0)
+            }
+        };
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !gone() {
+            assert!(Instant::now() < deadline, "a program the command started still runs");
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     #[test]
