@@ -112,6 +112,21 @@ try{
         $recovered=Select-Hotpl8NewAlerts @() $saved $now
         Assert ((Select-Hotpl8NewAlerts @($c) (Clone $recovered.state) $now).deliver.Count -eq 1)
     }
+    Check 'an unused week is announced once until an hour past its reset, through a restart and a gap' {
+        $c=Clone @{key='claude/opaque/unused';title='Quota';text='unused';until=$now.AddHours(3).ToString('o')}
+        $other=Clone @{key='claude/1/auth';title='Sign in';text='needed'}
+        $first=Select-Hotpl8NewAlerts @($c,$other) $null $now
+        Assert ($first.deliver.Count -eq 2)
+        $gone=Select-Hotpl8NewAlerts @() (Clone $first.state) $now.AddMinutes(5)
+        Assert (@($gone.state.Keys).Count -eq 1) 'an alert without a time was remembered after it cleared'
+        $c.until=$now.AddHours(3).AddSeconds(20).ToString('o')
+        $back=Select-Hotpl8NewAlerts @($c) (Clone $gone.state) $now.AddHours(2)
+        Assert ($back.deliver.Count -eq 0) 'the same week was announced again'
+        $c.until=$now.AddDays(7).ToString('o')
+        Assert ((Select-Hotpl8NewAlerts @($c) (Clone $back.state) $now.AddDays(6)).deliver.Count -eq 1) 'the next week was not announced'
+        Assert ((Select-Hotpl8NewAlerts @($c) (Clone @{'claude/opaque/unused'='until never'}) $now).deliver.Count -eq 1)
+        Assert (@((Select-Hotpl8NewAlerts @() (Clone $back.state) $now.AddDays(1)).state.Keys).Count -eq 0) 'a week that is over was still remembered'
+    }
     Check 'release checks choose stable versus preview and enforce asset origin' {
         $stable=Clone @{tag_name='v1.0.0';prerelease=$false;draft=$false;published_at='2026-09-01';html_url='https://github.com/Mmore35/hotpl8/releases/tag/v1.0.0';assets=@(@{name='hotpl8-1.0.0-windows.zip';browser_download_url='https://github.com/Mmore35/hotpl8/releases/download/v1.0.0/hotpl8-1.0.0-windows.zip'})}
         $preview=Clone $stable;$preview.tag_name='v1.1.0-rc.1';$preview.prerelease=$true;$preview.published_at='2026-09-02';$preview.assets[0].name='hotpl8-1.1.0-rc.1-windows.zip';$preview.assets[0].browser_download_url='https://github.com/Mmore35/hotpl8/releases/download/v1.1.0-rc.1/hotpl8-1.1.0-rc.1-windows.zip'

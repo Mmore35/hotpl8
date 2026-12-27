@@ -1204,6 +1204,28 @@ pub mod tests {
         assert_eq!(refused.message(), "The agent interface has no operation named doctor that is answered from the files.");
     }
 
+    /// The notify command runs as the user, so an agent is neither shown it nor given a way to
+    /// change it. tests/test-mcp.ps1 holds the tools and their words to the same.
+    #[test]
+    fn no_answer_shows_the_notify_command() {
+        let directory = state("agent-notify");
+        changed(&directory, "policy.json", |policy| {
+            set(policy, "notificationsEnabled", true.into());
+            set(policy, "notifyCommand", "SECRET-COMMAND".into());
+        });
+        let before = fs::read(directory.join("policy.json")).unwrap();
+        for operation in ["status", "explain", "capabilities", "accounts", "readiness"] {
+            for provider in ["claude", "codex"] {
+                let said = match answer(operation, &directory, provider, "", noon()) {
+                    Ok(answer) => json::compact(&answer, 24).ok().unwrap(),
+                    Err(stop) => stop.message(),
+                };
+                assert!(!said.contains("SECRET-COMMAND") && !said.contains("notifyCommand"), "{operation} {said}");
+            }
+        }
+        assert_eq!(fs::read(directory.join("policy.json")).unwrap(), before);
+    }
+
     #[test]
     fn window_names_are_minutes() {
         for name in ["1", "300", "10080", "999999", "60\n"] {

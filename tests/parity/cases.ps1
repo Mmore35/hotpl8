@@ -498,12 +498,18 @@ function Get-Hotpl8ParityCases {
     $stalled='{"schemaVersion":1,"startedAt":"@t-10m@","completedAt":"@t-30m@","status":"running","providers":{}}'
     [void]$cases.Add(@{name='announcements';files=@{'policy.json'=$announcing;'status.json'=$troubled;'collector.json'=$stalled}})
     [void]$cases.Add(@{name='announcements outside working days';files=@{'policy.json'=(Edit-Hotpl8ParityText $announcing '"notificationsEnabled":true,' '"notificationsEnabled":true,"automation":{"schedule":{"start":"08:30","end":"18:00","days":[1,2,3,4,5]}},');'status.json'=$troubled;'collector.json'=$stalled}})
+    # Two weeks that end within the hours asked for: the Claude one with enough left, and
+    # Codex's with a confirmed anchor.
+    $unused=Edit-Hotpl8ParityText $announcing '"notificationsEnabled":true,' '"notificationsEnabled":true,"unusedQuotaAlert":{"enabled":true,"hours":72,"percent":30},"notifyCommand":"echo fictional",'
+    [void]$cases.Add(@{name='announcements of a week going unused';files=@{'policy.json'=$unused;'status.json'=(Edit-Hotpl8ParityText $status '"reset7d":"@t+52h@"' '"reset7d":"@t+52h@","streamKey":"everyday"')}})
     [void]$cases.Add(@{name='announcements with nothing wrong';files=@{'policy.json'=$announcing;'status.json'=$status}})
     [void]$cases.Add(@{name='announcements with Claude only';files=@{'policy.json'='{"schemaVersion":2,"mode":"monitor","prefer":[1,2],"notificationsEnabled":true}';'status.json'=$status}})
 
     # Errors PowerShell reports. The reader must leave each to PowerShell.
     [void]$cases.Add(@{name='no policy';files=@{'status.json'=$status}})
     [void]$cases.Add(@{name='policy with an unknown field';files=@{'policy.json'=(Edit-Hotpl8ParityText $policy '"mode":"monitor",' '"mode":"monitor","colour":"blue",');'status.json'=$status}})
+    [void]$cases.Add(@{name='policy with an unused quota alert out of range';files=@{'policy.json'=(Edit-Hotpl8ParityText $policy '"mode":"monitor",' '"mode":"monitor","unusedQuotaAlert":{"enabled":true,"hours":0},');'status.json'=$status}})
+    [void]$cases.Add(@{name='policy with a blank notify command';files=@{'policy.json'=(Edit-Hotpl8ParityText $policy '"mode":"monitor",' '"mode":"monitor","notifyCommand":" ",');'status.json'=$status}})
     [void]$cases.Add(@{name='policy with an unknown mode';files=@{'policy.json'=$policy.Replace('"mode":"monitor"','"mode":"sometimes"');'status.json'=$status}})
     [void]$cases.Add(@{name='policy with a margin out of range';files=@{'policy.json'=(Edit-Hotpl8ParityText $policy '"mode":"monitor",' '"mode":"monitor","margin5h":250,');'status.json'=$status}})
     [void]$cases.Add(@{name='policy with a repeated account';files=@{'policy.json'=$policy.Replace('"prefer":[1,2]','"prefer":[1,1]');'status.json'=$status}})

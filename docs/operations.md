@@ -151,11 +151,66 @@ Use the policy that produced the trace, apart from the ordering being compared. 
 
 Run `hotpl8 tray` in a Windows desktop session. It shows account details from the same cache, opens the terminal dashboard, and exposes deliberate pause/resume commands. What it shows and what it may announce is worked out by the compiled program, asked once every five seconds; the window holds none of those rules, and shows `view unavailable` when the program refuses the state. It owns no provider process or collector. Quit removes the icon; scheduled collection continues. A per-state mutex prevents two tray consumers from duplicating notifications. `hotpl8 tray -Once` prints that view as JSON without opening a window.
 
-Notifications require `notificationsEnabled: true` and follow work hours. They cover sustained collector failure, no eligible account, native sign-in needs, a Claude sign-in within a week of its end and a fresh depletion estimate. Transition state persists across restarts and ignores harmless reset drift. Routine polls and warm successes do not notify. Windows may suppress balloons under system notification settings. This companion is optional, is not installed at startup, and has not yet completed an interactive desktop/idle-resource qualification pass. Native Mac delivery belongs to the [Mac handoff](plans/macos-handoff.md).
+Notifications require `notificationsEnabled: true` and follow work hours. They cover sustained collector failure, no eligible account, native sign-in needs, a Claude sign-in within a week of its end, a fresh depletion estimate and, when asked for, [a week about to go unused](#a-week-about-to-go-unused). The same alerts can [reach you away from the PC](#alerts-away-from-the-pc). Transition state persists across restarts and ignores harmless reset drift. Routine polls and warm successes do not notify. Windows may suppress balloons under system notification settings. This companion is optional, is not installed at startup, and has not yet completed an interactive desktop/idle-resource qualification pass. Native Mac delivery belongs to the [Mac handoff](plans/macos-handoff.md).
 
 A Claude sign-in has a fixed end, about a month after a person signed in. Renewal replaces the token and leaves that date alone, so daily use does not extend it, and only signing in again sets a new one. In every mode, HotPl8 reads `refreshTokenExpiresAt` from the live credentials in Claude Code's folder (`CLAUDE_CONFIG_DIR` when set, else `.claude` in the home) for the active account and from cswap's stored copy for the others, and publishes it as `signInEndsAt`. Within a week of that date the status line, dashboard and tray name the account and `hotpl8 renew` ([sign in again](onboarding.md#sign-in-again-when-a-claude-sign-in-ends)); nothing is held back on account of it, so an account stays usable to its end. Past the date, the account is called for at once and no warm or recovery request is sent through it. HotPl8 cannot move the date. On a Mac the active account has no date: Claude Code renews it in the Keychain, which does not show the date, and a file beside it can be out of date, so `signInEndsAt` is `null` and no warning appears for it. Other accounts there have a date only when cswap keeps their copy in a file.
 
 The dashboard, status command and tray share the [provider overview](provider-overview.md). `status -AsJson` adds `providerOverview` while retaining all per-account fields; `explain -AsJson` also includes it. `remainingPercent` is null with partial coverage; `knownRemainingPercent` and `unknownPercent` use the full enabled membership as their denominator. `computedAt` is the calculation clock, not a quota observation timestamp.
+
+## A week about to go unused
+
+What is left of a weekly allowance is lost when its window resets. `unusedQuotaAlert` says so in time to use it:
+
+```json
+{
+  "notificationsEnabled": true,
+  "unusedQuotaAlert": { "enabled": true, "hours": 6, "percent": 40 }
+}
+```
+
+An account is named when its week resets within `hours` (1 to 72, 6 unless set) and at least `percent` of it is unused (1 to 100, 40 unless set), once for each account and week. It reads `Slot 1: 62% of this week's quota is unused and is lost at the reset in 5h.` For Claude it is the account's own week, not a model's; for Codex the week of `defaultMeter`, once its start is confirmed. A stale reading and a disabled account say nothing. The alert asks no provider for anything, sends no prompt and changes no choice of account.
+
+## Alerts away from the PC
+
+Set `notifyCommand` to a command line of your own, and the background collector runs it once for each new alert. It needs no tray, so it is also how alerts work on a Mac. HotPl8 contacts nobody itself: where an alert goes is up to your command. Off unless set, and it needs `notificationsEnabled: true` and follows work hours, like the tray.
+
+This sends each alert to a phone through a push service such as [ntfy](https://ntfy.sh), on Windows:
+
+```json
+{
+  "notificationsEnabled": true,
+  "notifyCommand": "curl.exe -fsS -H \"Title: %HOTPL8_TITLE%\" -d \"%HOTPL8_MESSAGE%\" https://ntfy.sh/YOUR-PRIVATE-TOPIC"
+}
+```
+
+and on a Mac:
+
+```json
+{
+  "notificationsEnabled": true,
+  "notifyCommand": "/usr/bin/curl -fsS -H \"Title: $HOTPL8_TITLE\" -d \"$HOTPL8_MESSAGE\" https://ntfy.sh/YOUR-PRIVATE-TOPIC"
+}
+```
+
+Anyone who knows an ntfy topic can read it, so choose a name nobody would guess. For more than one line, name a script: `"powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Private\\alert.ps1"`.
+
+The line goes to `cmd.exe` on Windows and `/bin/sh` on a Mac, in your home folder and as you. A scheduled job on a Mac has a short `PATH`, so write programs there by their full path. The command gets the alert twice:
+
+| Variable | In the JSON | Holds |
+|---|---|---|
+| `HOTPL8_EVENT` | `event` | `weekly-unused`, `weekly-may-run-out`, `sign-in-needed`, `sign-in-ending`, `no-eligible-account` or `collector` |
+| `HOTPL8_PROVIDER` | `provider` | The provider's ID, such as `claude`; `none` (JSON `null`) when it is about none |
+| `HOTPL8_SLOT` | `slot` | The account's slot, never its label or address; `none` (JSON `null`) when it is about none |
+| `HOTPL8_TITLE` | `title` | The heading the tray shows |
+| `HOTPL8_MESSAGE` | `message` | The text the tray shows |
+
+The JSON is one line on the command's input, with `schemaVersion` 1 and the time as `at`. On Windows the variables hold a space in place of each of `& | < > ^ "`, which `cmd.exe` would act on; the JSON has them as they are.
+
+An alert is told once while it lasts. One that clears and returns is told again, at most once an hour. The command has 30 seconds; then it is ended with whatever it started. The collection is not over until then, and `hotpl8 pause` or a policy change made meanwhile fails and has to be repeated, so keep the command quick. A command that fails or runs over is recorded in `events.jsonl` as `notify_failed` with its exit status and is not tried again for that alert. It never fails a collection and never stops a switch. The collector cannot report that it has stopped itself: only the tray does that.
+
+To try a command, set the variables in a terminal and run the line there (`cmd.exe` on Windows). Changing `notifyCommand` makes HotPl8 tell the new one whatever is wrong at the next collection. `hotpl8 refresh` never runs it.
+
+The command runs as you, so only an edit of `policy.json` sets it: no HotPl8 command, agent operation or MCP tool sets or shows it. An older release refuses a policy with `unusedQuotaAlert` or `notifyCommand`; take both out before going back to one.
 
 ## Critical-budget operation
 

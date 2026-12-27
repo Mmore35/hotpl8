@@ -101,6 +101,11 @@ try {
         Assert ($readiness.inputSchema.properties.provider.enum -contains 'codex' -and $readiness.inputSchema.properties.model.type -eq 'string' -and -not $readiness.inputSchema.properties.model.pattern)
         Assert ((Request-Mcp $proc 'tools/call' @{ name = 'hotpl8_pause_release'; arguments = @{ leaseId = [guid]::NewGuid().ToString() } }).error.code -eq -32602)
     }
+    Check 'no tool names the notify command or takes one' {
+        $tools = Request-Mcp $proc 'tools/list'
+        Assert (($tools.result.tools | ConvertTo-Json -Depth 24) -notmatch '(?i)notify')
+        Assert ((Request-Mcp $proc 'tools/call' @{ name = 'hotpl8_inspect'; arguments = @{ view = 'status'; notifyCommand = 'other' } }).error.code -eq -32602)
+    }
     Check 'successful results carry matching structured JSON text and string IDs' {
         $r = Request-Mcp $proc 'tools/call' @{ name = 'hotpl8_inspect'; arguments = @{ view = 'capabilities' } } 'read-1'
         $textResult = $r.result.content[0].text | ConvertFrom-Json

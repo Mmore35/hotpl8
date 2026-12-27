@@ -18,7 +18,7 @@ HotPl8 is a local, open-source tool for people who use more than one Claude Code
 - **Optionally warms idle Claude accounts.** Off by default. A small request starts a cold account's five-hour window earlier. Warming uses quota and does not raise any limit.
 - **Works with agents.** A versioned JSON command (`hotpl8 agent`) and a local stdio MCP server (`hotpl8 mcp`) let coding agents read account readiness, connect accounts and pause automation. See [the agent API](docs/agent-api.md).
 
-Day-to-day controls (rename, reserve, disable, park, pause, work hours, weekly pace, a Windows tray, Claude sign-in expiry warnings) are in [account operations](docs/operations.md).
+Day-to-day controls (rename, reserve, disable, park, pause, work hours, weekly pace, a Windows tray, Claude sign-in expiry warnings, a warning before a week's quota goes unused, alerts sent on by a command of your own) are in [account operations](docs/operations.md).
 
 ## What sets it apart
 

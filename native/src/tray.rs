@@ -1,10 +1,11 @@
 //! `hotpl8 tray`: what the tray shows and what it may announce, worked out in one start.
-//! The window, its menu and which announcements were already made stay with src/tray.ps1.
+//! The window, its menu and which announcements it already made stay with src/tray.ps1. The
+//! notify command (notify.rs) delivers the same alerts, from [`alerts`].
 
 use crate::automation::work_time;
 use crate::capacity::{fresh_timestamp, quiet};
 use crate::codex::{codex_eligibility, next_codex_slot};
-use crate::cswap::sign_in_notice;
+use crate::cswap::{sign_in_left_text, sign_in_notice};
 use crate::insights::{format_explanation, format_forecast, health, name_text};
 use crate::overview::{format_overview, provider_overview, upper};
 use crate::ps::*;
@@ -136,15 +137,25 @@ fn account_lines(snapshot: &V, policy: &V, now: Dto) -> R<Vec<String>> {
     Ok(lines)
 }
 
-/// Something the tray may announce once: `key` names what it is about.
-struct Alert {
-    key: String,
-    title: String,
-    text: String,
+/// Something to announce once: `key` names what it is about.
+pub struct Alert {
+    pub key: String,
+    /// What sort of alert it is, in a word a notify command can test.
+    pub kind: &'static str,
+    /// The registered provider and the account it is about, where it is about one.
+    pub provider: Option<String>,
+    pub slot: Option<String>,
+    pub title: String,
+    pub text: String,
+    /// An announcement that stays made until then, though the alert goes away and comes back.
+    pub until: Option<Dto>,
 }
 impl Alert {
-    fn new(key: String, title: &str, text: String) -> Alert {
-        Alert { key, title: title.to_string(), text }
+    fn new(kind: &'static str, key: String, title: &str, text: String) -> Alert {
+        Alert { key, kind, provider: None, slot: None, title: title.to_string(), text, until: None }
+    }
+    fn about(self, slot: &V) -> R<Alert> {
+        Ok(Alert { slot: Some(slot.s()?), ..self })
     }
 }
 
@@ -153,41 +164,111 @@ fn runs_out(forecast: &V) -> R<bool> {
     Ok(forecast.t()? && !forecast.g("lastsToReset")?.t()?)
 }
 
-/// What one provider's view gives to announce. Nothing is
-/// announced unless the owner asked for it, or outside the hours they work.
+/// How near its reset, and with how much left, a weekly window is worth a word.
+struct Unused {
+    seconds: f64,
+    percent: f64,
+}
+impl Unused {
+    /// What the policy asks for, or nothing when it does not ask.
+    fn asked(policy: &V) -> R<Option<Unused>> {
+        let asked = policy.g("unusedQuotaAlert")?;
+        if !asked.g("enabled")?.is_true()? {
+            return Ok(None);
+        }
+        let set = |name: &str, usual: f64| -> R<f64> {
+            let value = asked.g(name)?;
+            if value.is_null() { Ok(usual) } else { value.dbl() }
+        };
+        Ok(Some(Unused { seconds: set("hours", 6.0)? * 3600.0, percent: set("percent", 40.0)? }))
+    }
+
+    /// The alert for one account's weekly window, when that much of it is about to go. The
+    /// reset is remembered an hour past its time: providers move it by seconds between
+    /// readings, and the same week is not announced twice.
+    fn alert(&self, key: String, title: &str, slot: &V, used: &V, reset: Dto, now: Dto) -> R<Option<Alert>> {
+        let left = reset.since(now).total_seconds();
+        if !used.is_number() || left <= 0.0 || left > self.seconds {
+            return Ok(None);
+        }
+        let unused = 100.0 - used.dbl()?;
+        if unused < self.percent {
+            return Ok(None);
+        }
+        let text = format!("Slot {}: {}% of this week's quota is unused and is lost at the reset in {}.", slot.s()?, unused.floor(), sign_in_left_text(left));
+        let mut alert = Alert::new("weekly-unused", key, title, text).about(slot)?;
+        alert.until = Some(reset.plus_seconds(3600)?);
+        Ok(Some(alert))
+    }
+}
+
+/// Whether anything may be announced now: the owner asked for it, and works at this hour.
+pub fn may_announce(policy: &V, now: Dto) -> R<bool> {
+    Ok(policy.g("notificationsEnabled")?.is_true()? && work_time(&policy.path(&["automation", "schedule"])?, now)?)
+}
+
+/// Which subscription an alert is about. A reading that names none goes by its slot, so that
+/// two such accounts are not taken for one.
+fn stream(account: &V, slot: &str) -> R<String> {
+    let stream = account.g("streamKey")?;
+    if stream.t()? { stream.s() } else { Ok(cat!("slot-", account.g(slot)?)) }
+}
+
+/// What one provider's view gives to announce.
 fn view_alerts(snapshot: &V, policy: &V, now: Dto) -> R<Vec<Alert>> {
     let mut alerts = Vec::new();
-    if !policy.g("notificationsEnabled")?.is_true()? || !work_time(&policy.path(&["automation", "schedule"])?, now)? {
-        return Ok(alerts);
-    }
+    let unused = Unused::asked(policy)?;
     let collector = snapshot.g("collector")?;
     let state = health(&collector, now, "")?;
     let repeated = collector.g("incompleteRuns")?.ge_i(2)?;
     if state == "collector stalled" || state == "collector overdue" || (state == "provider checks incomplete" && repeated) {
-        alerts.push(Alert::new("collector".to_string(), "HotPl8 needs attention", cat!(state, ". Run hotpl8 doctor.")));
+        alerts.push(Alert::new("collector", "collector".to_string(), "HotPl8 needs attention", cat!(state, ". Run hotpl8 doctor.")));
     }
     for s in snapshot.g("slots")?.arr() {
         if s.g("status")?.in_s(&["relogin_required", "no_credentials"])? {
             let text = cat!("Slot ", s.g("slot")?, " needs sign-in. Run: hotpl8 renew");
-            alerts.push(Alert::new(cat!("claude/", s.g("slot")?, "/auth"), "Claude sign-in needed", text));
+            alerts.push(Alert::new("sign-in-needed", cat!("claude/", s.g("slot")?, "/auth"), "Claude sign-in needed", text).about(&s.g("slot")?)?);
         } else if let Some(notice) = sign_in_notice(&s.g("signInEndsAt")?, now)? {
             let text = cat!("Slot ", s.g("slot")?, " ", notice, ". Run: hotpl8 renew");
-            alerts.push(Alert::new(cat!("claude/", s.g("slot")?, "/sign-in-end"), "Claude sign-in ending", text));
+            alerts.push(Alert::new("sign-in-ending", cat!("claude/", s.g("slot")?, "/sign-in-end"), "Claude sign-in ending", text).about(&s.g("slot")?)?);
         }
-        if s.g("fresh")?.t()? && fresh_timestamp(&s.g("observedAt")?, now)? && runs_out(&s.g("forecast")?)? {
+        let fresh = s.g("fresh")?.t()? && fresh_timestamp(&s.g("observedAt")?, now)?;
+        if fresh && runs_out(&s.g("forecast")?)? {
             // Identity and window duration identify the stream; recovery rearms it.
-            alerts.push(Alert::new(cat!("claude/", s.g("streamKey")?, "/weekly"), "Claude weekly quota may run out", format_forecast(&s.g("forecast")?)?));
+            let alert = Alert::new("weekly-may-run-out", cat!("claude/", s.g("streamKey")?, "/weekly"), "Claude weekly quota may run out", format_forecast(&s.g("forecast")?)?);
+            alerts.push(alert.about(&s.g("slot")?)?);
+        }
+        if let Some(unused) = unused.as_ref().filter(|_| fresh) {
+            let reset = s.g("reset7d")?;
+            if reset.t()? && !s.g("slot")?.is_in(&policy.g("disabled")?)? {
+                let key = cat!("claude/", stream(&s, "slot")?, "/unused");
+                alerts.extend(unused.alert(key, "Claude weekly quota going unused", &s.g("slot")?, &s.g("used7d")?, Dto::of(&reset)?, now)?);
+            }
         }
     }
     let codex = snapshot.path(&["providers", "codex"])?;
     for s in codex.g("slots")?.each() {
         if s.g("status")?.in_s(&["authentication_required", "subscription_login_required"])? {
-            alerts.push(Alert::new(cat!("codex/", s.g("id")?, "/auth"), "Codex sign-in needed", cat!("Slot ", s.g("id")?, " needs native sign-in.")));
+            alerts.push(Alert::new("sign-in-needed", cat!("codex/", s.g("id")?, "/auth"), "Codex sign-in needed", cat!("Slot ", s.g("id")?, " needs native sign-in.")).about(&s.g("id")?)?);
         }
+        let fresh = s.g("status")?.eq_s("ok")? && fresh_timestamp(&s.g("observedAt")?, now)?;
         for (name, bucket) in s.g("buckets")?.props()? {
-            if s.g("status")?.eq_s("ok")? && fresh_timestamp(&s.g("observedAt")?, now)? && runs_out(&bucket.g("forecast")?)? {
+            if fresh && runs_out(&bucket.g("forecast")?)? {
                 let key = cat!("codex/", s.g("streamKey")?, "/", &*name, "/weekly");
-                alerts.push(Alert::new(key, "Codex weekly quota may run out", format_forecast(&bucket.g("forecast")?)?));
+                alerts.push(Alert::new("weekly-may-run-out", key, "Codex weekly quota may run out", format_forecast(&bucket.g("forecast")?)?).about(&s.g("id")?)?);
+            }
+            // The one meter the policy launches by. A window with no confirmed anchor has
+            // not started, so nothing of it is about to be lost.
+            let Some(unused) = unused.as_ref().filter(|_| fresh) else { continue };
+            let window = bucket.g("windows")?.g("10080")?;
+            if codex.g("defaultMeter")?.eq_s(&name)?
+                && bucket.g("status")?.eq_s("observed")?
+                && window.g("anchorState")?.eq_s("observed-active")?
+                && !s.g("id")?.is_in(&policy.path(&["codex", "disabled"])?)?
+            {
+                let key = cat!("codex/", stream(&s, "id")?, "/unused");
+                let reset = Dto::from_unix_seconds(window.g("resetsAt")?.to_long()?)?;
+                alerts.extend(unused.alert(key, "Codex weekly quota going unused", &s.g("id")?, &window.g("usedPercent")?, reset, now)?);
             }
         }
     }
@@ -198,12 +279,39 @@ fn view_alerts(snapshot: &V, policy: &V, now: Dto) -> R<Vec<Alert>> {
             Ok(!reason.is_null() && starts(&reason.s()?, "eligible_")?)
         })?;
         if !accounts.is_empty() && eligible.is_empty() {
-            alerts.push(Alert::new("claude/no-eligible".to_string(), "No eligible Claude account", "Run hotpl8 explain for the recorded reasons.".to_string()));
+            alerts.push(Alert::new("no-eligible-account", "claude/no-eligible".to_string(), "No eligible Claude account", "Run hotpl8 explain for the recorded reasons.".to_string()));
         }
         for d in codex.g("decisions")?.each() {
             let accounts = d.g("accounts")?.each();
             if d.g("meter")?.eq(&codex.g("defaultMeter")?)? && !accounts.is_empty() && filter(&accounts, |account| account.g("reason")?.eq_s("eligible"))?.is_empty() {
-                alerts.push(Alert::new(cat!("codex/", d.g("meter")?, "/no-eligible"), "No eligible Codex account", "Run hotpl8 explain before the next launch.".to_string()));
+                alerts.push(Alert::new("no-eligible-account", cat!("codex/", d.g("meter")?, "/no-eligible"), "No eligible Codex account", "Run hotpl8 explain before the next launch.".to_string()));
+            }
+        }
+    }
+    Ok(alerts)
+}
+
+/// Everything there is to announce now, over every provider: each alert named for the
+/// provider it is about, and none twice. Nothing is announced unless the owner asked for it,
+/// or outside the hours they work.
+pub fn alerts(snapshot: &V, policy: &V, now: Dto) -> R<Vec<Alert>> {
+    let (mut alerts, mut seen) = (Vec::new(), Keys::new());
+    if !may_announce(policy, now)? {
+        return Ok(alerts);
+    }
+    for registration in configured_providers(policy, false)? {
+        let id = registration.g("id")?.s()?;
+        let view = provider_view(snapshot, policy, &id, &["providerOverview", "parkCandidates"])?;
+        let (family, name) = (view.g("provider")?.s()?, name_text(&registration.g("name")?)?);
+        for mut alert in view_alerts(&view.g("snapshot")?, &view.g("policy")?, now)? {
+            if starts(&alert.key, &cat!(family, "/"))? {
+                alert.key = cat!(id, &alert.key[family.len()..]);
+                alert.title = renamed(&alert.title, &family, "", &name)?;
+                alert.provider = Some(id.clone());
+            }
+            if !seen.contains(&alert.key)? {
+                seen.insert(&alert.key)?;
+                alerts.push(alert);
             }
         }
     }
@@ -220,31 +328,28 @@ pub fn model(snapshot: &V, policy: &V, now: Dto) -> R<V> {
     let overview = if snapshot.t()? { snapshot.g("providerOverview")? } else { provider_overview(snapshot, policy, now)? };
     let mut details = format_overview(&overview)?;
     details.extend(format_explanation(snapshot, now, false)?);
-    let (mut alerts, mut seen) = (Vec::new(), Keys::new());
     for registration in configured_providers(policy, false)? {
         let view = provider_view(snapshot, policy, &registration.g("id")?.s()?, &["providerOverview", "parkCandidates"])?;
         let (family, name) = (view.g("provider")?.s()?, name_text(&registration.g("name")?)?);
         for line in account_lines(&view.g("snapshot")?, &view.g("policy")?, now)? {
             details.push(renamed(&line, &family, " ", &name)?);
         }
-        for mut alert in view_alerts(&view.g("snapshot")?, &view.g("policy")?, now)? {
-            if starts(&alert.key, &cat!(family, "/"))? {
-                alert.key = cat!(registration.g("id")?, &alert.key[family.len()..]);
-                alert.title = renamed(&alert.title, &family, "", &name)?;
-            }
-            if !seen.contains(&alert.key)? {
-                seen.insert(&alert.key)?;
-                alerts.push(obj! {"key" => alert.key, "title" => alert.title, "text" => alert.text});
-            }
+    }
+    let mut shown = Vec::new();
+    for alert in alerts(snapshot, policy, now)? {
+        let told = obj! {"key" => alert.key, "title" => alert.title, "text" => alert.text};
+        if let Some(until) = alert.until {
+            told.add_member("until", until.utc().o().into(), true)?;
         }
+        shown.push(told);
     }
     let details: Vec<String> = details.iter().map(|line| safe_text(line)).collect();
     Ok(obj! {
         "providerOverview" => overview,
         "title" => cat!("HotPl8 - ", health(&snapshot.g("collector")?, now, "")?),
         "details" => details.join(if cfg!(windows) { "\r\n" } else { "\n" }),
-        "alerts" => alerts,
-        "notify" => policy.g("notificationsEnabled")?.is_true()? && work_time(&policy.path(&["automation", "schedule"])?, now)?,
+        "alerts" => shown,
+        "notify" => may_announce(policy, now)?,
     })
 }
 
@@ -432,6 +537,52 @@ mod tests {
         assert_eq!(found.iter().filter(|key| *key == "claude/2/auth").count(), 1);
         let said = near.g("alerts").ok().unwrap().arr().into_iter().find(|alert| alert.g("key").ok().unwrap().eq_s("claude/1/sign-in-end").ok().unwrap()).unwrap();
         assert_eq!(said.g("text").ok().unwrap().s().ok().unwrap(), "Slot 1 sign-in ends in 2d. Run: hotpl8 renew");
+    }
+
+    /// One account of each provider with a week that ends in an hour (Codex) and in five.
+    #[test]
+    fn a_week_about_to_go_unused_is_announced_by_the_hours_and_the_share_asked_for() {
+        let now = noon();
+        // What is announced of unused weeks when the policy asks so, after an edit of the
+        // snapshot's first Claude account and of its first Codex account.
+        let told = |asked: &str, claude: &str, codex: &str| -> Vec<String> {
+            let policy = policy(&format!(r#","notificationsEnabled":true{asked}"#));
+            let shown = snapshot(&[account("a", "ok", NOON, 38)], &policy, now);
+            let first = shown.g("slots").ok().unwrap().first().ok().unwrap();
+            first.add_member("reset7d", "2026-09-13T17:00:00Z".into(), true).ok().unwrap();
+            let merge = |into: &V, text: &str| {
+                for (name, value) in parse(text, "").ok().unwrap().props().ok().unwrap() {
+                    into.add_member(&name, value, true).ok().unwrap();
+                }
+            };
+            merge(&first, claude);
+            let window = shown.path(&["providers", "codex", "slots"]).ok().unwrap().first().ok().unwrap().path(&["buckets", "codex", "windows", "10080"]).ok().unwrap();
+            merge(&window, codex);
+            alerts(&shown, &policy, now).ok().unwrap().into_iter().filter(|alert| alert.kind == "weekly-unused").map(|alert| format!("{} {}", alert.key, alert.text)).collect()
+        };
+        const ON: &str = r#","unusedQuotaAlert":{"enabled":true}"#;
+        const CLAUDE: &str = "claude/stream-one/unused Slot 1: 46% of this week's quota is unused and is lost at the reset in 5h.";
+        const CODEX: &str = "codex/stream-a/unused Slot a: 62% of this week's quota is unused and is lost at the reset in 1h.";
+        assert_eq!(told(ON, "{}", "{}"), [CLAUDE, CODEX]);
+        for quiet in ["", r#","unusedQuotaAlert":{"enabled":false,"hours":72,"percent":1}"#] {
+            assert!(told(quiet, "{}", "{}").is_empty(), "{quiet}");
+        }
+        assert_eq!(told(r#","unusedQuotaAlert":{"enabled":true,"hours":4}"#, "{}", "{}"), [CODEX]);
+        assert_eq!(told(r#","unusedQuotaAlert":{"enabled":true,"percent":47}"#, "{}", "{}"), [CODEX]);
+        assert_eq!(told(&format!(r#"{ON},"disabled":[1]"#), "{}", "{}"), [CODEX]);
+        // The share asked for is enough, and a point less is not.
+        assert_eq!(told(ON, r#"{"used7d":60}"#, "{}").len(), 2);
+        for claude in [r#"{"used7d":60.5}"#, r#"{"used7d":null}"#, r#"{"fresh":false}"#, r#"{"observedAt":"2026-09-13T11:00:00Z"}"#, r#"{"reset7d":null}"#, r#"{"reset7d":"2026-09-13T12:00:00Z"}"#, r#"{"reset7d":"2026-09-13T18:00:01Z"}"#] {
+            assert_eq!(told(ON, claude, "{}"), [CODEX], "{claude}");
+        }
+        for codex in [r#"{"anchorState":"needs_confirmation"}"#, r#"{"usedPercent":61}"#, r#"{"resetsAt":1789300800}"#] {
+            assert_eq!(told(ON, "{}", codex), [CLAUDE], "{codex}");
+        }
+        // The tray is given how long to remember it: an hour past the reset.
+        let asked = policy(&format!(r#","notificationsEnabled":true{ON}"#));
+        let shown = model(&snapshot(&[account("a", "ok", NOON, 38)], &asked, now), &asked, now).ok().unwrap();
+        let untils: Vec<String> = shown.g("alerts").ok().unwrap().arr().iter().filter(|alert| alert.has("until").ok().unwrap()).map(|alert| alert.g("until").ok().unwrap().s().ok().unwrap()).collect();
+        assert_eq!(untils, ["2026-09-13T14:00:00.0000000+00:00"]);
     }
 
     #[test]

@@ -12,6 +12,7 @@ use crate::files;
 use crate::insights::{add_insights, name_text, rename_codex};
 use crate::json;
 use crate::lane::{self, Lanes};
+use crate::notify;
 use crate::obj;
 use crate::policy::{actions, assert_policy};
 use crate::ps::*;
@@ -52,6 +53,8 @@ pub struct Wake<'a> {
     /// Reads the Codex account in the home named, within so many milliseconds.
     pub codex: &'a dyn Fn(&str, u64) -> HomeRead,
     pub upkeep: &'a dyn Fn(Upkeep) -> R<()>,
+    /// Runs the user's notify command with an alert.
+    pub notify: notify::Send<'a>,
 }
 
 pub struct Outcome {
@@ -222,6 +225,13 @@ fn gathered(wake: &Wake) -> R<Outcome> {
             files::event(directory, "continue_hook_failed", Some(&stop));
         }
     }
+    // Last, over the snapshot just stored: whatever the user's command does, this wake has
+    // already read, chosen and written everything it is for.
+    if !wake.observe_only {
+        if let Err(stop) = now().and_then(|now| notify::deliver(directory, &policy, now, wake.notify)) {
+            files::event(directory, "notify_failed", Some(&stop));
+        }
+    }
     Ok(Outcome { failed, printed: printed.iter().map(|action| safe_text(action)).collect() })
 }
 
@@ -318,6 +328,7 @@ pub fn started(arguments: &[OsString]) -> Result<bool, String> {
             Upkeep::Onboarding => lanes.onboarding(),
             Upkeep::ContinueHook { remove } => lanes.continue_hook(remove, &home),
         },
+        notify: &|command, alert| notify::run(command, alert, &home),
     });
     let mut stdout = std::io::stdout().lock();
     for line in &outcome.printed {
@@ -355,6 +366,9 @@ mod tests {
     /// short, the account's status, whether it is fresh, its five hours used, the reason
     /// Claude could not be read, the failures counted and the seconds until the next read.
     fn wake(lab: &Lab, later: i64) -> String {
+        wake_telling(lab, later, true, &|_, _| panic!("an observe-only wake told somebody"))
+    }
+    fn wake_telling(lab: &Lab, later: i64, observe_only: bool, notify: notify::Send) -> String {
         lab.later.set(later);
         let clock = || Dto::parse(NOON)?.plus_seconds(lab.later.get());
         // A wake that finds tick.lock held leaves at once and changes nothing. Off Windows a
@@ -371,10 +385,11 @@ mod tests {
                 home: &lab.home,
                 cswap: Some(&lab.stub),
                 scheduled: true,
-                observe_only: true,
+                observe_only,
                 clock: &clock,
                 codex: &|_, _| HomeRead { elapsed_ms: 0, outcome: Err("no Codex account is enrolled") },
                 upkeep: &|_| Ok(()),
+                notify,
             });
             let started = json::read_or_null(&lab.state.join("collector.json")).g("startedAt").ok().unwrap();
             started.as_str().is_some_and(|started| started == expected).then_some(outcome)
@@ -404,6 +419,29 @@ mod tests {
     fn last_event(lab: &Lab) -> String {
         let text = std::fs::read_to_string(lab.state.join("events.jsonl")).unwrap_or_default();
         text.lines().last().unwrap_or_default().to_string()
+    }
+
+    /// The alert is of the snapshot this very wake stored, and a command that fails is an
+    /// event: the wake is as whole as it was. Looking only tells nobody.
+    #[test]
+    fn a_wake_tells_the_notify_command_and_does_not_depend_on_it() {
+        let lab = lab("wake-notify");
+        let policy = POLICY.replace(r#""mode":"monitor""#, r#""schemaVersion":2,"mode":"monitor","notificationsEnabled":true,"notifyCommand":"tell","unusedQuotaAlert":{"enabled":true,"hours":72,"percent":50}"#);
+        std::fs::write(lab.state.join("policy.json"), policy).unwrap();
+        let told = std::cell::RefCell::new(Vec::new());
+        let tell = |_: &str, alert: &V| -> R<i32> {
+            told.borrow_mut().push(alert.g("message")?.s()?);
+            Ok(3)
+        };
+        let whole = "failed=false status=ok fresh=true used=40 error=- failures=0 wait=60";
+        lab.list(&read(40, 30));
+        assert_eq!(wake(&lab, 0), whole);
+        assert_eq!(wake_telling(&lab, 60, false, &tell), whole);
+        assert_eq!(*told.borrow(), ["Slot 1: 80% of this week's quota is unused and is lost at the reset in 23h."]);
+        assert!(last_event(&lab).ends_with(r#","code":"notify_failed","detail":"weekly-unused: exit 3"}"#), "{}", last_event(&lab));
+        assert_eq!(wake_telling(&lab, 120, false, &tell), whole);
+        assert_eq!(told.borrow().len(), 1);
+        lab.done();
     }
 
     /// cswap spaces its own requests, up to half an hour apart after one is refused, and

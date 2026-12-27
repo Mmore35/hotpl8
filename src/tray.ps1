@@ -7,11 +7,22 @@ function Read-Hotpl8TrayModel([string]$Directory,[string]$CodeDirectory) {
     if($answer.exitCode -ne 0){throw $answer.errors.Trim()}
     return $answer.output|ConvertFrom-Json
 }
+# An alert with an `until` is announced once until then, though it goes away and comes back.
+# The word before its time keeps it apart from the time another alert was announced at.
+function Test-Hotpl8AlertKept($Entry,[datetimeoffset]$Now=[datetimeoffset]::UtcNow) {
+    $until=[datetimeoffset]::MinValue
+    return $Entry -is [string] -and $Entry.StartsWith('until ') -and
+        [datetimeoffset]::TryParse($Entry.Substring(6),[Globalization.CultureInfo]::InvariantCulture,'None',[ref]$until) -and $until -gt $Now
+}
 function Select-Hotpl8NewAlerts($Candidates,$Previous,[datetimeoffset]$Now=[datetimeoffset]::UtcNow) {
     $entries=@{};$deliver=@()
+    if($Previous){foreach($old in $Previous.PSObject.Properties){if(Test-Hotpl8AlertKept $old.Value $Now){$entries[$old.Name]=$old.Value}}}
     foreach($c in @($Candidates)){
         if(-not $c){continue};$old=$Previous.($c.key)
-        if(-not $old){$deliver+=@($c);$entries[$c.key]=$Now.ToString('o')}else{$entries[$c.key]=$old}
+        if($c.until){
+            if($entries[$c.key]){continue}
+            $deliver+=@($c);$entries[$c.key]='until '+([datetimeoffset]$c.until).ToString('o')
+        }elseif(-not $old){$deliver+=@($c);$entries[$c.key]=$Now.ToString('o')}else{$entries[$c.key]=$old}
     }
     return @{deliver=$deliver;state=$entries}
 }

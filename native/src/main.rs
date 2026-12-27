@@ -37,6 +37,7 @@ mod json;
 mod lane;
 mod launch;
 mod num;
+mod notify;
 mod nyan;
 mod observation;
 mod overview;

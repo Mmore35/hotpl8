@@ -32,10 +32,10 @@ function ConvertTo-Hotpl8PolicyV3($Policy) {
     if($Policy.schemaVersion -eq 3){return (Copy-Hotpl8ProviderValue $Policy)}
     $actions=Get-Hotpl8Actions $Policy $false
     $next=[pscustomobject]@{schemaVersion=3;mode=$(if($Policy.mode){$Policy.mode}else{'automate'});switchEnabled=[bool]$actions.switching;warm=[bool]$actions.warming;probeEnabled=[bool]$actions.probing;providers=[pscustomobject]@{}}
-    foreach($key in @('automation','historyEnabled','notificationsEnabled','display')){if($Policy.PSObject.Properties[$key]){$next|Add-Member NoteProperty $key (Copy-Hotpl8ProviderValue $Policy.$key)}}
+    foreach($key in @('automation','historyEnabled','notificationsEnabled','unusedQuotaAlert','notifyCommand','display')){if($Policy.PSObject.Properties[$key]){$next|Add-Member NoteProperty $key (Copy-Hotpl8ProviderValue $Policy.$key)}}
     foreach($r in @(Get-Hotpl8ConfiguredProviders $Policy)){
         $part=Copy-Hotpl8ProviderValue $r.policy;$driver=Get-Hotpl8ProviderDriver $r.driver
-        foreach($key in @('schemaVersion','mode','switchEnabled','warm','probeEnabled','automation','historyEnabled','notificationsEnabled','display','codex')){$part.PSObject.Properties.Remove($key)}
+        foreach($key in @('schemaVersion','mode','switchEnabled','warm','probeEnabled','automation','historyEnabled','notificationsEnabled','unusedQuotaAlert','notifyCommand','display','codex')){$part.PSObject.Properties.Remove($key)}
         # Freeze the old reader's missing-value semantics before defaults apply.
         $defaults=if($driver.provider -eq 'claude'){@{order='prefer';margin5h=0;margin7d=20;hysteresis=0;resetLeadMin=10}}else{@{order='prefer';margin5h=25;margin7d=20;hysteresis=10;resetLeadMin=10}}
         foreach($key in $defaults.Keys){if($null -eq $part.$key){$part|Add-Member NoteProperty $key $defaults[$key] -Force}}

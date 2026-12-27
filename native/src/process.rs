@@ -2,7 +2,7 @@
 //! an amount of output, and never left running behind the collector.
 
 use crate::ps::*;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -162,20 +162,66 @@ pub fn run(executable: &str, arguments: &[&str], timeout_ms: u64) -> R<Finished>
         }
         if ended >= 2 {
             if let Ok(Some(status)) = running.0.try_wait() {
-                #[cfg(unix)]
-                let code = {
-                    use std::os::unix::process::ExitStatusExt;
-                    status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
-                };
-                #[cfg(not(unix))]
-                let code = status.code().unwrap_or(-1);
                 // A byte-order mark is not part of what the program said.
                 let said = output.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&output);
-                return Ok(Finished { exit_code: code, output: String::from_utf8_lossy(said).into_owned() });
+                return Ok(Finished { exit_code: exit_code(status), output: String::from_utf8_lossy(said).into_owned() });
             }
             std::thread::sleep(Duration::from_millis(5));
         }
     }
+}
+
+/// Runs the user's own command line in their shell, with `input` to read, and answers its
+/// exit status. What it prints goes nowhere. One that overstays is ended with every program
+/// it started.
+pub fn hand_over(line: &str, input: &str, variables: &[(&str, String)], directory: &std::path::Path, limit: Duration) -> R<i32> {
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        let root = std::env::var_os("SystemRoot").unwrap_or_default();
+        let mut command = Command::new(std::path::Path::new(&root).join("System32").join("cmd.exe"));
+        command.raw_arg(format!("/d /s /c \"{line}\"")).creation_flags(CREATE_NO_WINDOW);
+        command
+    };
+    #[cfg(unix)]
+    let mut command = {
+        use std::os::unix::process::CommandExt;
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", line]).process_group(0);
+        command
+    };
+    command.envs(variables.iter().map(|(name, value)| (name, value))).current_dir(directory);
+    command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    let started = Instant::now();
+    let Ok(child) = command.spawn() else { return fail("process_start_failed") };
+    let mut running = Running(child);
+    if let Some(mut stdin) = running.0.stdin.take() {
+        let input = input.to_string();
+        // A command that never reads must not hold this up; one that ends first is no failure.
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(input.as_bytes());
+        });
+    }
+    loop {
+        if let Ok(Some(status)) = running.0.try_wait() {
+            return Ok(exit_code(status));
+        }
+        if started.elapsed() > limit {
+            return fail("process_timeout");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The status a shell would give: a program a signal ended has 128 and the signal.
+fn exit_code(status: std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+    }
+    #[cfg(not(unix))]
+    status.code().unwrap_or(-1)
 }
 
 #[cfg(test)]
@@ -234,6 +280,29 @@ mod tests {
             let stop = command(executable, &arguments).err().unwrap();
             assert_eq!(stop.said(), Some("unsupported_batch_arguments"));
         }
+    }
+
+    #[test]
+    fn a_command_that_overstays_is_ended_and_one_that_reads_nothing_is_not_waited_for() {
+        let directory = scratch("hand-over");
+        let started = Instant::now();
+        let line = if cfg!(windows) { "ping -n 30 127.0.0.1 >nul" } else { "sleep 30; true" };
+        let stop = hand_over(line, "x\n", &[], &directory, Duration::from_millis(400)).err().unwrap();
+        assert_eq!(stop.said(), Some("process_timeout"));
+        // More than a pipe holds, to a command that ends without reading it.
+        assert_eq!(hand_over("exit 5", &"x".repeat(1_000_000), &[], &directory, Duration::from_secs(20)).ok().unwrap(), 5);
+        assert!(started.elapsed() < Duration::from_secs(10));
+        // What it started is ended with it: this child would write a file a second later, and
+        // does when there is time for it.
+        let late = directory.join("late.txt");
+        let line = if cfg!(windows) { "cmd /c \"ping -n 3 127.0.0.1 >nul & echo late> late.txt\" & rem" } else { "sh -c 'sleep 2; echo late > late.txt'; true" };
+        assert_eq!(hand_over(line, "", &[], &directory, Duration::from_secs(20)).ok().unwrap(), 0);
+        std::fs::remove_file(&late).unwrap();
+        assert!(hand_over(line, "", &[], &directory, Duration::from_millis(500)).is_err());
+        std::thread::sleep(Duration::from_secs(4));
+        assert!(!late.exists());
+        let missing = hand_over("exit 0", "", &[], &directory.join("none"), Duration::from_secs(20)).err().unwrap();
+        assert_eq!(missing.said(), Some("process_start_failed"));
     }
 
     #[test]
