@@ -51,8 +51,8 @@ fn command(executable: &str, arguments: &[&str]) -> R<Command> {
 }
 
 /// Stop-Hotpl8Process: a program still running is given a moment, then ended with every
-/// program it started.
-pub(crate) fn stop(child: &mut Child) {
+/// program it started. On Windows that takes a program of its own, waited for up to `patience`.
+pub(crate) fn stop(child: &mut Child, patience: Duration) {
     if matches!(child.try_wait(), Ok(Some(_))) {
         return;
     }
@@ -77,7 +77,7 @@ pub(crate) fn stop(child: &mut Child) {
         // It takes a second or two, and up to four on a busy machine. Ending the program below
         // before it is done would leave what the program started running.
         if let Ok(mut killer) = killer {
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + patience;
             while Instant::now() < deadline && !matches!(killer.try_wait(), Ok(Some(_))) {
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -99,11 +99,15 @@ pub(crate) fn stop(child: &mut Child) {
 #[cfg(windows)]
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Ends the program when the collector stops waiting for it, however it stops.
-pub(crate) struct Running(pub(crate) Child);
+/// Long enough for everything a program started to be ended on a busy machine.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// Ends the program when the collector stops waiting for it, however it stops, giving the
+/// end the time named.
+pub(crate) struct Running(pub(crate) Child, pub(crate) Duration);
 impl Drop for Running {
     fn drop(&mut self) {
-        stop(&mut self.0);
+        stop(&mut self.0, self.1);
     }
 }
 
@@ -124,7 +128,7 @@ pub fn run(executable: &str, arguments: &[&str], timeout_ms: u64) -> R<Finished>
         command.process_group(0);
     }
     let Ok(child) = command.spawn() else { return fail("process_start_failed") };
-    let mut running = Running(child);
+    let mut running = Running(child, PATIENCE);
     let (sender, receiver) = mpsc::channel::<(bool, Vec<u8>)>();
     let pump = |stream: Option<Box<dyn Read + Send>>, kept: bool| {
         let (Some(mut stream), sender) = (stream, sender.clone()) else { return };
@@ -196,7 +200,7 @@ pub fn hand_over(line: &str, input: &str, variables: &[(&str, String)], director
     command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
     let started = Instant::now();
     let Ok(child) = command.spawn() else { return fail("process_start_failed") };
-    let mut running = Running(child);
+    let mut running = Running(child, PATIENCE);
     if let Some(mut stdin) = running.0.stdin.take() {
         let input = input.to_string();
         // A command that never reads must not hold this up; one that ends first is no failure.
@@ -305,12 +309,13 @@ mod tests {
         let line = if cfg!(windows) { "cmd /c \"ping -n 60 127.0.0.1 >nul\" & rem" } else { "sh -c 'echo $$ > child; sleep 60; true'; true" };
         let stop = hand_over(line, "", &[], &directory, Duration::from_millis(1500)).err().unwrap();
         assert_eq!(stop.said(), Some("process_timeout"));
+        assert!(cfg!(windows) || std::fs::read(directory.join("child")).is_ok_and(|id| !id.is_empty()), "the command never started its program");
         // Windows removes no directory a program still runs in; a Mac is asked for the child.
         let gone = || {
             if cfg!(windows) {
                 std::fs::remove_dir_all(&directory).is_ok()
             } else {
-                hand_over("test -s child || exit 0; ! kill -0 $(cat child) 2>/dev/null", "", &[], &directory, Duration::from_secs(20)).ok() == Some(0)
+                hand_over("! kill -0 $(cat child) 2>/dev/null", "", &[], &directory, Duration::from_secs(20)).ok() == Some(0)
             }
         };
         let deadline = Instant::now() + Duration::from_secs(15);

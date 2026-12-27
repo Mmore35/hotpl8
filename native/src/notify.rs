@@ -311,14 +311,15 @@ mod tests {
             let told = RefCell::new(Vec::new());
             let send = |_: &str, payload: &V| -> R<i32> {
                 told.borrow_mut().push(payload.g("slot")?.s()?);
+                std::thread::sleep(Duration::from_millis(1100));
                 Ok(0)
             };
             deliver_within(&lab.directory, &policy(TELL), Lab::at(0), &send, another).ok().unwrap();
             told.into_inner()
         };
-        // No time at all: not even one, and nothing is taken for told.
-        assert!(wake(Duration::ZERO).is_empty());
-        assert_eq!(wake(ANOTHER), ["1", "2"]);
+        // The first command outlasts the time another may still start in.
+        assert_eq!(wake(Duration::from_secs(1)), ["1"]);
+        assert_eq!(wake(Duration::from_secs(1)), ["2"]);
         assert!(wake(ANOTHER).is_empty());
     }
 
