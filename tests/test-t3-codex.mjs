@@ -343,6 +343,20 @@ test("T3's background compaction options are passed to native when it opens or r
   }
   h.bridge.close();
 });
+test("T3's MCP tool refresh options reach native on resume, start and fork", async () => {
+  const h = harness(); await opened(h);
+  const config = { ...t3ThreadConfig(), 'features.mcp_tool_list_changed': true, suppress_unstable_features_warning: true };
+  let id = 80;
+  for (const method of ['thread/resume', 'thread/start', 'thread/fork']) {
+    const params = { cwd: 'fixture', model: 'fixture-model', config, ...(method === 'thread/start' ? {} : { threadId: 't' }) };
+    const sent = h.client.length;
+    const request = { id: ++id, method, params };
+    await h.bridge.client(structuredClone(request));
+    assert.equal(h.client.length, sent, `${method} was refused: ${JSON.stringify(h.client.at(-1))}`);
+    assert.deepEqual(h.native.at(-1), request);
+  }
+  h.bridge.close();
+});
 test('thread options still cannot move the provider, the sign-in, the home or what the shell is given', async () => {
   const h = harness(); await opened(h);
   let id = 40;
@@ -356,6 +370,7 @@ test('thread options still cannot move the provider, the sign-in, the home or wh
     { '': true }, { '.tools': true }, { 'mcp_servers.': {} },
     { 'features.secret_auth_storage': true }, { 'features.system_proxy_fallback': true }, { features: { concurrent_reasoning_summaries: true } },
     { features: { async_compaction: true } }, { 'features.async_compaction.fixture': true }, { 'suppress_unstable_features_warning.fixture': true },
+    { features: { mcp_tool_list_changed: true } }, { 'features.mcp_tool_list_changed.fixture': true },
     { 'tools.web_search': true }, { tools: { update_plan: { enabled: true } } }, { 'skills.config': [] }
   ]) {
     await h.bridge.client({ id: ++id, method: 'thread/start', params: { cwd: 'fixture', config } });
