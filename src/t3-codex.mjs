@@ -104,6 +104,8 @@ export function validateArgs(args, exec = false) {
       const value = args[++i];
       // T3 starts app-server with how long an idle thread stays loaded; it names no account or home.
       const unloadDelay = !exec && /^thread_unload_delay_secs=\d+$/.test(value || '');
+      // T3 disables daybreak on text generation. Keep it on exec only, out of the MCP list probe.
+      if (exec && value === 'daybreak=false') continue;
       // The helper has no exposed MCP servers. Never accept an arbitrary server table.
       if (exec && value === 'mcp_servers={}') {
         if (emptyTableAt !== undefined) throw error('routing_argument_rejected');

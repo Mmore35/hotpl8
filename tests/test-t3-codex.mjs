@@ -435,6 +435,18 @@ test("T3's chat-title helper arguments are accepted on exec", () => {
     assert.throws(() => validateArgs([...source, '-'], true), /routing_argument_rejected/, source.join(' '));
   }
 });
+test('T3 text helpers can disable daybreak only on exec', () => {
+  for (const source of ['thread_title', 'commit_message', 'pr_content', 'branch_name', 'review_guide', 'transcription_post_processing']) {
+    const args = [...titleFeaturesOff, '--ephemeral', '--thread-source', source, '--skip-git-repo-check', '-s', 'read-only',
+      '--model', 'fixture-model', '--config', 'model_reasoning_effort="low"', '--config', 'features.codex_hooks=false',
+      '--config', 'features.hooks=false', '--config', 'daybreak=false', '--output-schema', 'schema.json', '--output-last-message', 'out.txt', '-'];
+    assert.equal(validateArgs(args, true).helperSource, source);
+  }
+  for (const value of ['daybreak=true', 'daybreak="false"', 'daybreak=false\nmodel_provider="other"', 'features.daybreak=false']) {
+    assert.throws(() => validateArgs(['--config', value, '-'], true), /routing_argument_rejected/, value);
+  }
+  assert.throws(() => validateArgs(['--config', 'daybreak=false']), /routing_argument_rejected/);
+});
 test('T3 helpers expose no tools and disable only servers in the routed exec home', async () => {
   const config = { codex: 'fixture-codex', sharedHome: 'fixture/shared' };
   const launches = [], listings = [], replies = [];
@@ -470,18 +482,22 @@ test('T3 helpers expose no tools and disable only servers in the routed exec hom
     assert.deepEqual(launches[0].args, ['exec', '-c', 'mcp_servers.account-only.enabled=false', ...helper.slice(1)]);
     await main(config, helper, { ...deps, list: () => '[]' });
     assert.deepEqual(launches[1].args, helper);
+    const title = [...helper.slice(0, -1), '--config', 'daybreak=false', '-'];
+    await main(config, title, deps);
+    assert.deepEqual(listings[1].args, probe);
+    assert.deepEqual(launches[2].args, ['exec', '-c', 'mcp_servers.account-only.enabled=false', ...title.slice(1)]);
     for (const bad of ['not JSON', '{}', '[{"name":"wrong.key"}]', '[{}]']) {
       await assert.rejects(main(config, helper, { ...deps, list: () => bad }), /routing_mcp_list_failed/);
     }
     for (const args of [['mcp', 'add', 'fixture'], ['mcp', 'login', 'fixture'], [...probe, 'extra'], ['mcp', 'list', '--json'],
-      ['--config', 'features.connectors=true', ...probe], ['--config', 'model_provider="other"', ...probe],
+      ['--config', 'features.connectors=true', ...probe], ['--config', 'model_provider="other"', ...probe], ['--config', 'daybreak=false', ...probe],
       [...titleFeaturesOff], [...titleFeaturesOff, 'exec', '-'], [...titleFeaturesOff, 'app-server'], [...titleFeaturesOff, '--version'],
       [...helper, '-c', 'mcp_servers.fixture.enabled=true']]) {
       await assert.rejects(main(config, args, deps), /routing_argument_rejected/, args.join(' '));
     }
     process.env.CODEX_HOME = 'fixture/another';
     await assert.rejects(main(config, probe, deps), /routing_home_conflict/);
-    assert.equal(launches.length, 2);
+    assert.equal(launches.length, 3);
   } finally {
     for (const k of blocked) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
     process.exitCode = exitCode;
